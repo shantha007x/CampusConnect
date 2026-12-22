@@ -1,0 +1,178 @@
+import { useState, useEffect } from 'react'
+import { Command, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { GlassModal, Data } from './components/Glass'
+import { useData } from './services/useData'
+import { useAuth } from './context/AuthContext'
+function Results({ q, close }) {
+  const { user } = useAuth()
+  const data = useData('/programs', '/departments', user && '/campus/search')
+  const paths = [
+    '/',
+    '/explore',
+    '/help',
+    '/departments',
+    ...(user
+      ? [
+          '/dashboard',
+          '/dashboard/profile',
+          '/dashboard/notifications',
+          '/dashboard/calendar',
+          '/dashboard/attendance',
+          '/dashboard/certificates',
+          '/dashboard/assistant',
+          '/dashboard/hub',
+          '/dashboard/career',
+          ...(user.role === 'student'
+            ? ['/dashboard/identity']
+            : ['/dashboard/programs/new']),
+        ]
+      : ['/login', '/register']),
+  ]
+  return (
+    <Data query={data}>
+      {(d) => (
+        <div className="stack">
+          {[
+            ...paths.map((p) => [
+              p,
+              p === '/' ? 'Home' : p.split('/').slice(1).join(' / '),
+            ]),
+            ...d.programs.map((p) => ['/programs/' + p.id, p.title]),
+            ...d.departments.map((x) => ['/departments/' + x.id, x.name]),
+            ...(d.hits || []).map((h) => [h.path, h.label]),
+          ]
+            .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
+            .slice(0, 12)
+            .map(([p, v], i) => (
+              <Link className="btn" key={p + i} to={p} onClick={close}>
+                {v}
+              </Link>
+            ))}
+        </div>
+      )}
+    </Data>
+  )
+}
+export default function Tools() {
+  const [open, O] = useState(false),
+    [q, Q] = useState(''),
+    [online, N] = useState(navigator.onLine)
+  const { user } = useAuth()
+  const [prefs, P] = useState(() =>
+    Object.fromEntries(
+      ['theme', 'motion', 'solid', 'accent'].map((k) => [
+        k,
+        localStorage.getItem('cc-' + k) || '',
+      ]),
+    ),
+  )
+  useEffect(() => {
+    function key(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        O(true)
+      }
+    }
+    const net = () => N(navigator.onLine)
+    window.addEventListener('keydown', key)
+    window.addEventListener('online', net)
+    window.addEventListener('offline', net)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('online', net)
+      window.removeEventListener('offline', net)
+    }
+  }, [])
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: light)')
+    function apply() {
+      for (const [k, v] of Object.entries(prefs)) {
+        document.documentElement.dataset[k] = v
+        localStorage.setItem('cc-' + k, v)
+      }
+      if (prefs.theme === 'System')
+        document.documentElement.dataset.theme = media.matches
+          ? 'Light'
+          : 'Dark'
+    }
+    apply()
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [prefs])
+  function close() {
+    O(false)
+    Q('')
+  }
+  return (
+    <>
+      <div className="dock glass">
+        {!online && <span>Offline</span>}
+        {user && (
+          <Link
+            aria-label="Campus assistant"
+            className="icon"
+            to="/dashboard/assistant"
+          >
+            <Sparkles />
+          </Link>
+        )}
+        <button
+          className="icon"
+          onClick={() => O(true)}
+          title="Search and preferences (Ctrl K)"
+          aria-label="Search and preferences"
+        >
+          <Command />
+        </button>
+      </div>
+      {open && (
+        <GlassModal title="Search and preferences" onClose={close}>
+          <div className="studio stack">
+            <input
+              aria-label="Search"
+              type="search"
+              placeholder="Programs, departments, pages…"
+              value={q}
+              onChange={(e) => Q(e.target.value)}
+            />
+            <div className="actions">
+              {Object.entries({
+                theme: ['Dark', 'Light', 'System'],
+                accent: ['Indigo', 'Blue', 'Violet'],
+                motion: ['Motion', 'Reduced'],
+                solid: ['Glass', 'Opaque'],
+              }).map(([k, v]) => (
+                <label key={k}>
+                  {k}
+                  <select
+                    value={prefs[k] || v[0]}
+                    onChange={(e) => P({ ...prefs, [k]: e.target.value })}
+                  >
+                    {v.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <label>
+                Campus headings and dates
+                <select
+                  defaultValue={localStorage.ccLang || 'en-IN'}
+                  onChange={(e) => {
+                    localStorage.ccLang = e.target.value
+                    location.reload()
+                  }}
+                >
+                  <option value="en-IN">English</option>
+                  <option value="ta-IN">தமிழ்</option>
+                </select>
+              </label>
+            </div>
+            <Results q={q} close={close} />
+          </div>
+        </GlassModal>
+      )}
+    </>
+  )
+}

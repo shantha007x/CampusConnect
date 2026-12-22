@@ -1,0 +1,226 @@
+@import './styles.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+.orbital {
+  position: absolute;
+  right: 9%;
+  top: 8%;
+  width: 26vw;
+  height: 26vw;
+  pointer-events: none;
+  opacity: 0.8;
+}
+.dock {
+  position: fixed;
+  z-index: 30;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  right: 14px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  border-radius: 44px;
+  background: var(--solid);
+}
+.studio {
+  overflow-wrap: anywhere;
+  padding-bottom: 65px;
+  min-width: 0;
+}
+.studio :is(input:not([type='checkbox']), textarea, select) {
+  background: var(--solid);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 14px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px;
+}
+.studio textarea {
+  min-height: 100px;
+}
+.studio label {
+  display: grid;
+  gap: 6px;
+}
+.studio .actions {
+  flex-wrap: wrap;
+}
+.studio .panel,
+.award {
+  padding: clamp(14px, 3vw, 32px);
+}
+.studio article {
+  background: linear-gradient(120deg, #828bff17, transparent), var(--glass);
+}
+.glass,
+.panel {
+  box-shadow:
+    inset 0 1px 0 #ffffff25,
+    0 14px 40px #0205171a;
+  backdrop-filter: blur(19px) saturate(145%);
+}
+@media (hover: hover) {
+  .studio a.panel:hover {
+    transform: perspective(900px) rotateX(2deg) translateY(-3px);
+    transition: transform 0.24s;
+  }
+}
+:root[data-theme='Light'] {
+  color-scheme: light;
+  --bg: #e9effc;
+  --solid: #f9fbff;
+  --glass: #ffffffde;
+  --body: #283857;
+  --text: #101936;
+  --muted: #465675;
+  --border: #32467442;
+  --input: #fff;
+  --surface: #758aca12;
+  --line: #30477630;
+  --lavender: #4932aa;
+  --aqua: #01667f;
+  --green: #096043;
+  --amber: #864705;
+  --rose: #ad1843;
+}
+[data-theme='Light'] body {
+  background: linear-gradient(135deg, #d5e2ff, #f4f7ff 48%, #dee3fc);
+  color: var(--text);
+}
+[data-theme='Light'] :is(.navbar, .sidebar, .panel, .glass, .modal) {
+  background: var(--glass);
+  color: var(--text);
+}
+[data-theme='Light'] .hero {
+  color: #fff;
+  --body: #fff;
+  --text: #fff;
+  --lavender: #dadeff;
+}
+[data-theme='Light'] .hero .btn.glass {
+  background: #142348;
+}
+[data-accent='Blue'] .btn.primary {
+  background: #1550bc;
+  color: white;
+}
+[data-accent='Violet'] .btn.primary {
+  background: #692ac5;
+  color: white;
+}
+[data-solid='Opaque'] :is(.panel, .glass, .modal) {
+  background: var(--solid);
+  backdrop-filter: none;
+}
+[data-motion='Reduced'] *,
+[data-motion='Reduced'] *::before,
+[data-motion='Reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+[data-motion='Reduced'] .orbital {
+  display: none;
+}
+@media (max-width: 1049px) {
+  .orbital {
+    display: none;
+  }
+  .dashboard main {
+    padding-bottom: 100px;
+  }
+}
+@media print {
+  body:has(.award) * {
+    visibility: hidden;
+  }
+  .award,
+  .award * {
+    visibility: visible !important;
+    color: black !important;
+  }
+  .award {
+    position: fixed;
+    inset: 0;
+    background: white;
+    text-align: center;
+  }
+  .award img {
+    margin: auto;
+  }
+}
+.mobileTabs {
+  display: none;
+}
+@media (max-width: 768px) {
+  .mobileTabs {
+    position: fixed;
+    z-index: 28;
+    left: 10px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    padding: 4px;
+    display: flex;
+    gap: 1px;
+    background: var(--solid);
+    border-radius: 36px;
+  }
+  .mobileTabs a {
+    width: clamp(40px, 12vw, 52px);
+    height: 44px;
+    display: grid;
+    place-items: center;
+    color: var(--body);
+    border-radius: 50%;
+  }
+  .mobileTabs .active {
+    background: #5149cc;
+    color: white;
+  }
+  .dock .icon {
+    width: 39px;
+    height: 44px;
+  }
+  .dock span {
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    background: var(--solid);
+  }
+}
+.studio .panel {
+  min-width: 0;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='Reduced']) .studio article.panel:hover {
+    background:
+      radial-gradient(
+        circle at var(--mx, 30%) var(--my, 20%),
+        #908aff25,
+        transparent 45%
+      ),
+      var(--glass);
+    transform: perspective(1200px) rotateX(var(--rx, 0deg))
+      rotateY(var(--ry, 0deg));
+    transition: transform 0.2s;
+  }
+}
+.facilities{width:min(100%,480px);aspect-ratio:1;position:relative;background:linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(var(--line) 1px,transparent 1px),var(--solid);background-size:10% 10%;border-radius:20px}
+.facilities .btn{position:absolute;transform:translate(-50%,-50%);border-radius:50%;padding:0;width:42px;background:var(--solid)}
+.facilities [aria-pressed=true]{background:#3749bb;color:white;z-index:2}
+.resume{background:white;color:#162447;overflow-wrap:anywhere}
+.resume *{color:inherit}
+.resume h3{border-bottom:1px solid #8698aa;margin:16px 0 8px}
+.resume.Editorial{font-family:Georgia,serif;border-left:6px solid #135376}
+@media print{body:has(.resume) #root>:not(:has(.resume)),body:has(.resume) .sidebar,body:has(.resume) .dock{display:none!important}body:has(.resume) dialog{position:static!important;max-height:none!important;overflow:visible!important;width:100%;max-width:none}.award.resume{position:static!important;text-align:left}}
+.role-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.role-grid label{border-radius:18px;padding:16px 8px;border:1px solid var(--border);background:var(--surface);position:relative;display:flex;flex-direction:column;align-items:center;gap:9px;cursor:pointer;font-size:14px;text-align:center;color:var(--text)}
+.role-grid label:has(:checked){border-color:var(--aqua);background:#6182fb32;box-shadow:inset 0 0 22px #5782ff27}
+.role-grid input{position:absolute;right:9px;top:9px;accent-color:#547aff}
+.role-grid label:focus-within{outline:2px solid var(--aqua)}
+.role-grid svg{color:var(--aqua)}
+.auth-box fieldset,.auth-box .panel{min-width:0}
+.academic-fields{display:grid;gap:12px;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.academic-fields label,.academic-fields .input{min-width:0}
+@media(max-width:480px){.academic-fields{grid-template-columns:1fr}.auth-box .input{font-size:16px}}

@@ -1,0 +1,48 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797879079960,
+      "tag": "0000_orange_madrox",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797879230404,
+      "tag": "0001_condemned_paper_doll",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797880810547,
+      "tag": "0002_big_rafael_vega",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797884761535,
+      "tag": "0003_exotic_scourge",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797886391881,
+      "tag": "0004_fearless_silver_sable",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797888459950,
+      "tag": "0005_silky_leper_queen",
+      "breakpoints": true
+    }
+  ]
+}

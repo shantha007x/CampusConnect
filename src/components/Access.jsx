@@ -1,0 +1,125 @@
+import { useState } from 'react'
+import { Data, GlassModal } from './Glass'
+import { useData } from '../services/useData'
+import api, { messageOf } from '../services/api'
+export function Access({ user, close, refresh }) {
+  const query = useData('/departments')
+  const approving = !user.is_active && ['faculty','organiser'].includes(user.role)
+  const [error, E] = useState(''),
+    [busy, B] = useState(false)
+  async function send(path, body) {
+    B(true)
+    try {
+      await api.post('/admin/' + path, body)
+      refresh()
+      close()
+    } catch (e) {
+      E(messageOf(e))
+    } finally {
+      B(false)
+    }
+  }
+  return (
+    <GlassModal title={user.full_name} onClose={close} busy={busy}>
+      <div className="stack">
+        <p>
+          <span style={{ overflowWrap: 'anywhere' }}>{user.email || 'Email not registered'}</span> · {user.role}
+        </p>
+        <p>{[user.college,user.department_name].filter(Boolean).join(' · ')}</p>
+        <Data query={query}>
+          {({ departments }) =>
+            departments.length > 0 && (
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  send(approving ? 'membership/' + user.id : 'assign', {
+                    approve: true,
+                    id: user.id,
+                    department_id: e.target.department.value,
+                  })
+                }}
+              >
+                <label>
+                  Department
+                  <select
+                    className="input"
+                    name="department"
+                    defaultValue={user.department_id || ''}
+                    required
+                  >
+                    <option value="">Select a department</option>
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="btn" disabled={busy}>
+                  {approving ? 'Approve & assign department' : 'Assign department'}
+                </button>
+              </form>
+            )
+          }
+        </Data>
+        {!approving && <button
+          className="btn primary"
+          disabled={busy}
+          onClick={() =>
+            send('membership/' + user.id, { approve: !user.is_active })
+          }
+        >
+          {user.is_active ? 'Suspend access' : 'Approve role'}
+        </button>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </GlassModal>
+  )
+}
+export function CatalogSetup() {
+  const [msg, M] = useState('')
+  return (
+    <details className="panel">
+      <summary>Manage departments and categories</summary>
+      <form
+        className="stack mt-4"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          const form = e.target
+          try {
+            await api.post(
+              '/admin/catalog',
+              Object.fromEntries(new FormData(form)),
+            )
+            M('Saved.')
+            form.reset()
+          } catch (err) {
+            M(messageOf(err))
+          }
+        }}
+      >
+        <select className="input" name="kind" aria-label="Type">
+          <option value="departments">Department</option>
+          <option value="categories">Category</option>
+        </select>
+        <input
+          className="input"
+          name="name"
+          required
+          aria-label="Name"
+          placeholder="Name"
+        />
+        <input
+          name="code"
+          className="input"
+          aria-label="Code"
+          required
+          placeholder="Code"
+        />
+        <button className="btn">Save</button>
+        <p role="status">{msg}</p>
+      </form>
+    </details>
+  )
+}

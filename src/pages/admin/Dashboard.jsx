@@ -1,0 +1,324 @@
+import { Access, CatalogSetup } from '../../components/Access'
+import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  Users,
+  BookOpen,
+  CalendarDays,
+  Clock,
+  Check,
+  X,
+  Plus,
+} from 'lucide-react'
+import {
+  Heading,
+  Data,
+  Stats,
+  EmptyState,
+  GlassModal,
+  ErrorState,
+  useToast,
+} from '@/components/Glass'
+import api, { messageOf } from '@/services/api'
+import { useData } from '@/services/useData'
+import { when } from '@/services/programs'
+export function AdminDashboard() {
+  const query = useData('/admin/overview')
+  const users = useData('/admin/users')
+  const [requests, setRequests] = useState([])
+  const [requestError, setRequestError] = useState('')
+  const [revision, refreshRequests] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      if (document.hidden) return
+      try {
+        const {data} = await api.get('/admin/requests', {signal:controller.signal})
+        if (!controller.signal.aborted) {
+          setRequests(data.requests)
+          setRequestError('')
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setRequestError(messageOf(err))
+      }
+    }
+    load()
+    const timer = setInterval(load, 15000)
+    document.addEventListener('visibilitychange',load)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange',load)
+    }
+  },[revision])
+  const [account, manage] = useState(null)
+  const [review, setReview] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const toast = useToast()
+  const close = () => {
+    setReview(null)
+    setError('')
+  }
+  async function decide(e) {
+    e.preventDefault()
+    const note = new FormData(e.currentTarget).get('note').trim()
+    setBusy(true)
+    try {
+      const { data } = await api.post('/programs/' + review.p.id + '/review', {
+        decision: review.decision,
+        note,
+      })
+      toast('Review saved. ' + data.program.status + '.')
+      close()
+      query.reload()
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Heading
+        title="Admin dashboard"
+        detail="Institution overview and program approvals"
+      >
+        <div className="actions">
+          <Link className="btn" to="/dashboard/programs">Manage programs</Link>
+          <Link className="btn primary" to="/dashboard/programs/new">
+          <Plus />
+          Create program
+        </Link>
+        </div>
+      </Heading>
+      <section className="glass panel stack" aria-live="polite">
+        <h2>Access requests ({requests.length})</h2>
+        {requestError && <p role="alert">{requestError}</p>}
+        {requests.map(r => <div className="spread" key={r.id}>
+          <div style={{overflowWrap:'anywhere'}}>
+            <strong>{r.full_name} · {r.role === 'faculty' ? 'Staff' : 'Organiser'}</strong>
+            <p>{r.email}</p>
+          </div>
+          <button className="btn primary" onClick={()=>manage(r)}>Review request</button>
+        </div>)}
+      </section>
+      <CatalogSetup/>
+      <Data query={query}>
+        {({ stats: s, pending_programs: list }) => (
+          <div className="stack">
+            <Stats
+              items={[
+                ['Total users', s.users, Users],
+                ['Total programs', s.total_programs, BookOpen],
+                ['Published', s.live_programs, CalendarDays],
+                ['Pending approval', s.pending_programs, Clock],
+              ]}
+            />
+            <div className="panel spread">
+              {[
+                ['Students', s.students],
+                ['Faculty', s.reported_faculty ?? s.faculty],
+                ['Organisers', s.organisers],
+                ['Admins', s.admins],
+                ['Departments', s.departments],
+                ['Active registrations', s.registrations],
+              ].map(([label, count]) => (
+                <div key={label}>
+                  <small>{label}</small>
+                  <h3>{count}</h3>
+                </div>
+              ))}
+            </div>
+            <FacultyCount stats={s} reload={query.reload} />
+            <h2 className="mt-6">Programs awaiting approval</h2>
+            {list.length ? (
+              list.map((p) => (
+                <article key={p.id} className="glass panel stack">
+                  <div>
+                    <div className="eyebrow mb-3">{p.category_name}</div>
+                    <h3>{p.title}</h3>
+                    <p className="sub mt-1">
+                      {p.creator_name} · {p.department_name}
+                    </p>
+                  </div>
+                  <p>{p.description}</p>
+                  <div className="meta">
+                    {[
+                      when(p.start_date),
+                      p.format,
+                      p.venue,
+                      p.capacity + ' seats',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  <div className="actions">
+                    <Link to={'/programs/' + p.id} className="btn">
+                      View details
+                    </Link>
+                    <button
+                      className="btn primary"
+                      onClick={() => setReview({ p, decision: 'approve' })}
+                    >
+                      <Check />
+                      Approve
+                    </button>
+                    <button
+                      className="btn danger"
+                      onClick={() => setReview({ p, decision: 'reject' })}
+                    >
+                      <X />
+                      Reject
+                    </button>
+                  </div>
+                </article>
+              ))
+            ) : (
+              <EmptyState title="No submissions awaiting review" />
+            )}
+          </div>
+        )}
+      </Data>
+      <h2 className="mt-10 mb-5">User directory</h2>
+      <Data query={users}>
+        {({ users }) => (
+          <div className="panel directory">
+            <table aria-label="Users">
+              <thead>
+                <tr>
+                  {['Name', 'Email', 'Department', 'Role', 'Access'].map(
+                    (h) => (
+                      <th key={h} scope="col">
+                        {h}
+                      </th>
+                    ),
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.full_name}</td>
+                    <td><span style={{ overflowWrap: 'anywhere' }}>{u.email || 'Email not registered'}</span></td>
+                    <td>
+                      {u.department
+                        ? u.department.code + ' · ' + u.department.name
+                        : 'Unassigned'}
+                    </td>
+                    <td>
+                      <span className="badge capitalize">{u.role}</span>
+                    </td>
+                    <td>
+                      {(
+                        <button className="btn" onClick={() => manage(u)}>
+                          {u.is_active ? 'Manage' : 'Review request'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Data>
+      {account && (
+        <Access
+          user={account}
+          refresh={() => {
+            refreshRequests(n=>n+1)
+            users.reload()
+            query.reload()
+          }}
+          close={() => manage(null)}
+        />
+      )}
+      {review && (
+        <GlassModal
+          title={
+            review.decision === 'approve'
+              ? 'Approve program?'
+              : 'Reject program?'
+          }
+          onClose={close}
+          busy={busy}
+        >
+          <form className="stack" onSubmit={decide}>
+            <strong>{review.p.title}</strong>
+            <label>
+              Review note (optional)
+              <textarea
+                name="note"
+                maxLength={500}
+                className="input"
+                rows={4}
+              />
+            </label>
+            {error && <ErrorState error={error} />}
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={close}
+              >
+                Cancel
+              </button>
+              <button className="btn primary" disabled={busy}>
+                Confirm{' '}
+                {review.decision === 'approve' ? 'approval' : 'rejection'}
+              </button>
+            </div>
+          </form>
+        </GlassModal>
+      )}
+    </>
+  )
+}
+
+function FacultyCount({ stats, reload }) {
+  const [count, setCount] = useState(String(stats.reported_faculty ?? ''))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const toast = useToast()
+  async function save(value) {
+    if (busy) return
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0))
+      return setError('Enter a non-negative whole number.')
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/admin/faculty-count', { count: value })
+      toast(value === null ? 'Using active faculty accounts' : 'Faculty count saved')
+      reload()
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="glass panel stack" onSubmit={e => {
+      e.preventDefault()
+      if (count !== '') save(Number(count))
+    }}>
+      <label htmlFor="faculty-count"><strong>Faculty Count</strong></label>
+      <p id="faculty-info" className="sub">
+        Active faculty accounts: {stats.faculty}. {stats.reported_faculty === null
+          ? 'The dashboard currently uses this number.'
+          : 'The dashboard uses your saved institution total.'}
+      </p>
+      <input id="faculty-count" type="number" inputMode="numeric" required min="0" step="1"
+        className="input" placeholder="Enter total faculty" aria-describedby="faculty-info"
+        disabled={busy} value={count} onChange={e => setCount(e.target.value)} />
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button type="submit" className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save count'}</button>
+        {stats.reported_faculty !== null && (
+          <button type="button" className="btn" disabled={busy} onClick={() => save(null)}>Use automatic count</button>
+        )}
+      </div>
+    </form>
+  )
+}

@@ -8,8 +8,22 @@ export const available = (p, now = Date.now()) =>
   Date.parse(p.start_date) > now &&
   (!p.registration_deadline || Date.parse(p.registration_deadline) > now)
 export const seats = (p) => Math.max(0, p.capacity - p.registered_count)
+export function getStored(key, fallback = '') {
+  try {
+    return globalThis.localStorage?.getItem(key) || fallback
+  } catch {
+    return fallback
+  }
+}
+export function setStored(key, value) {
+  try {
+    globalThis.localStorage?.setItem(key, value)
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
 export const when = (value) =>
-  new Date(value).toLocaleString(globalThis.localStorage?.ccLang||'en-GB', {
+  new Date(value).toLocaleString(getStored('ccLang', 'en-GB'), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -17,14 +31,14 @@ export const when = (value) =>
     minute: '2-digit',
   })
 export const sessionDay = (value) =>
-  new Date(value).toLocaleDateString(globalThis.localStorage?.ccLang||'en-GB', {
+  new Date(value).toLocaleDateString(getStored('ccLang', 'en-GB'), {
     timeZone: 'UTC',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   })
 export function localInput(value) {
-  if (!value) return ''
+  if (!value || !Number.isFinite(Date.parse(value))) return ''
   const d = new Date(value)
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }

@@ -1,16 +1,181 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
-import { GraduationCap, BookOpen, CalendarDays, ShieldCheck, ArrowRight } from 'lucide-react'
+import {
+  GraduationCap,
+  BookOpen,
+  CalendarDays,
+  ShieldCheck,
+  ArrowRight,
+  Check,
+  UserRound,
+  Building2,
+  Layers,
+  GraduationCap as YearIcon,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  CircleAlert,
+  LoaderCircle,
+} from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { messageOf } from '@/services/api'
-import { LoadingSkeleton, ErrorState, Password } from './Glass'
+import { returnPath } from '@/services/programs'
+import SpaceBackground from './space/SpaceBackground'
+import { WARP_EVENT } from './space/engine'
+import { LoadingSkeleton, ErrorState } from './Glass'
+import '@/space-auth.css'
+
 export const roles = [
-  ['student', 'Student', GraduationCap],
-  ['faculty', 'Staff / Faculty', BookOpen],
-  ['organiser', 'Organiser', CalendarDays],
-  ['admin', 'Admin', ShieldCheck],
+  ['student', 'Student', GraduationCap, 'Learn and take part'],
+  ['faculty', 'Staff / Faculty', BookOpen, 'Teach and mentor'],
+  ['organiser', 'Organiser', CalendarDays, 'Run events and clubs'],
+  ['admin', 'Admin', ShieldCheck, 'Manage the platform'],
 ]
-export function PersonalFields({ user = {}, role }) {
+
+function SpaceField({ id, label, icon: Icon, trailing, children }) {
+  return (
+    <div>
+      <label htmlFor={id} className="space-field-label">
+        {label}
+      </label>
+      <div className="space-field-wrap">
+        <Icon className="space-field-icon" aria-hidden="true" />
+        {children}
+        {trailing}
+      </div>
+    </div>
+  )
+}
+
+function SpacePassword({ label, name, create = false }) {
+  const [shown, setShown] = useState(false)
+  const id = 'account-' + name
+  return (
+    <SpaceField
+      id={id}
+      label={label}
+      icon={Lock}
+      trailing={
+        <button
+          type="button"
+          className="space-field-trailing"
+          aria-label={(shown ? 'Hide ' : 'Show ') + label.toLowerCase()}
+          aria-controls={id}
+          aria-pressed={shown}
+          onClick={() => setShown(!shown)}
+        >
+          {shown ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+        </button>
+      }
+    >
+      <input
+        className="space-field"
+        type={shown ? 'text' : 'password'}
+        name={name}
+        id={id}
+        aria-label={label}
+        aria-describedby={create ? 'password-help' : undefined}
+        placeholder={create ? 'Create a password' : 'Enter your password'}
+        required
+        minLength={create ? 10 : 1}
+        maxLength={128}
+        autoComplete={create ? 'new-password' : 'current-password'}
+        style={{ paddingRight: '3rem' }}
+      />
+    </SpaceField>
+  )
+}
+
+function trackHighlight(event) {
+  if (event.pointerType !== 'mouse') return
+  const bounds = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.style.setProperty('--glare-x', `${event.clientX - bounds.left}px`)
+  event.currentTarget.style.setProperty('--glare-y', `${event.clientY - bounds.top}px`)
+}
+
+export function PersonalFields({ user = {}, role, space = false }) {
+  if (space) {
+    const hideYear = ['faculty', 'organiser', 'admin'].includes(role)
+    return (
+      <>
+        <div className="space-pair-row">
+          <SpaceField id="account-full_name" label="Full name" icon={UserRound}>
+            <input
+              name="full_name"
+              id="account-full_name"
+              aria-label="Full name"
+              placeholder="Enter your full name"
+              autoComplete="name"
+              className="space-field"
+              defaultValue={user.full_name}
+              minLength={2}
+              maxLength={90}
+              required
+            />
+          </SpaceField>
+          <SpaceField id="account-college" label="College" icon={Building2}>
+            <input
+              className="space-field"
+              type="text"
+              name="college"
+              id="account-college"
+              aria-label="College"
+              autoComplete="organization"
+              required
+              maxLength={160}
+              defaultValue={user.college || ''}
+              placeholder="College name"
+            />
+          </SpaceField>
+        </div>
+        <div className={hideYear ? 'space-field-group' : 'space-academic-row'}>
+          <SpaceField id="account-department_name" label="Department" icon={Layers}>
+            <input
+              className="space-field"
+              name="department_name"
+              id="account-department_name"
+              aria-label="Department"
+              required
+              maxLength={120}
+              defaultValue={user.department_name || ''}
+              placeholder="Department name"
+            />
+          </SpaceField>
+          {!hideYear && (
+            <SpaceField
+              id="account-academic_year"
+              label="Academic year"
+              icon={YearIcon}
+              trailing={
+                <ChevronDown
+                  className="space-field-trailing space-field-trailing-static w-4 h-4"
+                  aria-hidden="true"
+                />
+              }
+            >
+              <select
+                name="academic_year"
+                id="account-academic_year"
+                aria-label="Academic year"
+                required={role === 'student'}
+                className="space-field"
+                defaultValue={user.academic_year || ''}
+              >
+                <option value="">{!role || role === 'student' ? 'Select year' : 'Not applicable'}</option>
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    Year {n}
+                  </option>
+                ))}
+              </select>
+            </SpaceField>
+          )}
+        </div>
+      </>
+    )
+  }
   return (
     <>
       <label htmlFor="account-full_name">
@@ -43,7 +208,7 @@ export function PersonalFields({ user = {}, role }) {
           placeholder="College name"
         />
       </label>
-      <div className={['faculty', 'organiser'].includes(role) ? 'stack' : 'academic-fields'}>
+      <div className={['faculty', 'organiser', 'admin'].includes(role) ? 'stack' : 'academic-fields'}>
         <label htmlFor="account-department_name">
           Department
           <input
@@ -57,7 +222,7 @@ export function PersonalFields({ user = {}, role }) {
             placeholder="Department name"
           />
         </label>
-        {!['faculty', 'organiser'].includes(role) && <label htmlFor="account-academic_year">
+        {!['faculty', 'organiser', 'admin'].includes(role) && <label htmlFor="account-academic_year">
           Academic year
           <select
             name="academic_year"
@@ -68,7 +233,7 @@ export function PersonalFields({ user = {}, role }) {
             defaultValue={user.academic_year || ''}
           >
             <option value="">{!role || role === 'student' ? 'Select year' : 'Not applicable'}</option>
-            {[1, 2, 3, 4, 5, 6].map((n) => (
+            {[1, 2, 3, 4].map((n) => (
               <option key={n} value={n}>
                 Year {n}
               </option>
@@ -79,6 +244,7 @@ export function PersonalFields({ user = {}, role }) {
     </>
   )
 }
+
 export function Account({ create = false }) {
   const { user, isLoading, login, register, error, retry } = useAuth()
   const [entered, setEntered] = useState(null)
@@ -88,9 +254,33 @@ export function Account({ create = false }) {
     [email, setEmail] = useState(state?.email || ''),
     [message, M] = useState(''),
     [busy, B] = useState(false)
-  if (isLoading) return <LoadingSkeleton />
-  if (error) return <ErrorState error={error} retry={retry} />
-  if (user && (entered === user.id || (!create && !state?.switchAccount))) return <Navigate to={'/dashboard/' + user.role} replace />
+  const cardRef = useRef(null)
+
+  if (isLoading)
+    return (
+      <>
+        <SpaceBackground />
+        <div className="space-auth-wrap">
+          <div className="space-glass">
+            <LoadingSkeleton />
+          </div>
+        </div>
+      </>
+    )
+  if (error)
+    return (
+      <>
+        <SpaceBackground />
+        <div className="space-auth-wrap">
+          <div className="space-glass">
+            <ErrorState error={error} retry={retry} />
+          </div>
+        </div>
+      </>
+    )
+  if (user && (entered === user.id || (!create && !state?.switchAccount)))
+    return <Navigate to={state?.from ? returnPath(state.from) : '/dashboard/' + user.role} replace />
+
   async function submit(e) {
     e.preventDefault()
     if (busy) return
@@ -124,109 +314,196 @@ export function Account({ create = false }) {
         M(
           'Your account exists, but this session could not be confirmed. Open this site in your browser and log in with the same email.',
         )
-      } else setEntered(result.user.id)
+      } else {
+        window.dispatchEvent(new Event(WARP_EVENT))
+        setEntered(result.user.id)
+      }
     } catch (err) {
       M(messageOf(err))
     } finally {
       B(false)
     }
   }
+
   return (
-    <div className="wrap page auth-area">
-      <section className="glass auth-box">
-        <div className="auth-art">
-          <h2>
-            One Campus.
-            <br />
-            Every Opportunity.
-          </h2>
-        </div>
-        <div className="panel stack">
-          <div className="eyebrow">CampusConnect · 3.0</div>
-          <h1>{create ? 'Create account' : 'Welcome back'}</h1>
+    <>
+      <SpaceBackground />
+      <div className="space-auth-wrap">
+        <section
+          ref={cardRef}
+          aria-labelledby="auth-title"
+          onPointerMove={trackHighlight}
+          className="space-glass"
+          data-mode={create ? 'signup' : 'login'}
+        >
+          <header className="space-header">
+            <div className="space-orbit-badge">
+              <span className="space-orbit-ring" aria-hidden="true" />
+              <img src="/mark.svg" alt="" width="46" height="46" className="space-old-logo" />
+            </div>
+            <p className="space-eyebrow">CampusConnect 3.0</p>
+            <h1 id="auth-title" className="space-heading">
+              {create ? 'Create account' : 'Welcome Back'}
+            </h1>
+            <p className="space-subtitle">
+              Your Campus. Your Opportunities. One Connected Platform.
+            </p>
+          </header>
+
           {create && user && (
-            <p>
+            <p className="space-note">
               Signed in as {user.full_name}. Registering an active account will switch dashboards.{' '}
-              <Link className="link" to="/dashboard">
+              <Link className="space-switch-link" to="/dashboard">
                 Return to dashboard
               </Link>
             </p>
           )}
+
           <form
             noValidate
-            className="stack"
             onSubmit={submit}
             aria-label={create ? 'Create account' : 'Log in'}
             aria-busy={busy}
           >
-            <fieldset className="stack" disabled={busy}>
-              <legend>Choose your role</legend>
-              <div className="role-grid">
-                {roles.map(([k, l, Icon]) => (
-                  <label key={k} htmlFor={'role-' + k}>
-                    <input
-                      type="radio"
-                      id={'role-' + k}
-                      aria-label={l}
-                      name="role"
-                      required
-                      value={k}
-                      checked={role === k}
-                      onChange={() => {
-                        R(k)
-                        P(false)
-                        M('')
-                      }}
-                    />
-                    <Icon aria-hidden="true" />
-                    {l}
-                  </label>
-                ))}
+            <fieldset className="space-role-fieldset" disabled={busy}>
+              <legend className="space-role-legend">Choose your role</legend>
+              <div className="space-role-grid">
+                {roles.map(([k, l, Icon, tagline]) => {
+                  const selected = role === k
+                  return (
+                    <label
+                      key={k}
+                      htmlFor={'role-' + k}
+                      className="space-role-card"
+                      data-selected={selected}
+                    >
+                      <input
+                        className="space-role-radio"
+                        type="radio"
+                        id={'role-' + k}
+                        aria-label={l}
+                        name="role"
+                        required
+                        value={k}
+                        checked={selected}
+                        onChange={() => {
+                          R(k)
+                          P(false)
+                          M('')
+                        }}
+                      />
+                      <span className="space-role-icon">
+                        <Icon className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <span className="space-role-check" aria-hidden="true">
+                        <Check className="w-3 h-3" strokeWidth={3.5} />
+                      </span>
+                      <span className="space-role-name">{l}</span>
+                      <span className="space-role-tagline">{tagline}</span>
+                    </label>
+                  )
+                })}
               </div>
             </fieldset>
-            {(create || role) && !pending && (
-              <>
-                {!create && <small>Use the email and password you registered for this role.</small>}
-                {create && <PersonalFields role={role} />}
-                <label htmlFor="account-email">
-                  Email ID
-                  <input
-                    className="input"
-                    name="email"
-                    defaultValue={state?.email || ''}
-                    onChange={(event) => setEmail(event.target.value)}
-                    id="account-email"
-                    aria-label="Email ID"
-                    type="email"
-                    inputMode="email"
-                    autoComplete="username"
-                    placeholder="Enter your email"
-                    maxLength={254}
-                    required
-                  />
-                </label>
-                <Password label="Password" name="password" create={create} />
+
+            {(create || role) && (
+              <div className="space-mode-tabs" role="navigation" aria-label="Sign in or create account">
+                <Link
+                  to="/login"
+                  state={{ role, email, switchAccount: create }}
+                  className="space-mode-tab"
+                  aria-current={!create ? 'page' : undefined}
+                >
+                  Log in
+                </Link>
+                <Link
+                  to="/register"
+                  state={{ role, email, switchAccount: create }}
+                  className="space-mode-tab"
+                  aria-current={create ? 'page' : undefined}
+                >
+                  Sign up
+                </Link>
+              </div>
+            )}
+
+            {(create || role) && !pending ? (
+              <div className="space-form-panel space-field-group">
+                {!create && (
+                  <small className="space-hint">
+                    Use the email and password you registered for this role.
+                  </small>
+                )}
+                {create && <PersonalFields role={role} space />}
+                <div className={create ? 'space-pair-row' : 'space-field-group'}>
+                  <SpaceField id="account-email" label="Email ID" icon={Mail}>
+                    <input
+                      className="space-field"
+                      name="email"
+                      defaultValue={state?.email || ''}
+                      onChange={(event) => setEmail(event.target.value)}
+                      id="account-email"
+                      aria-label="Email ID"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="Enter your email"
+                      maxLength={254}
+                      required
+                    />
+                  </SpaceField>
+                  <SpacePassword label="Password" name="password" create={create} />
+                </div>
                 {create && (
-                  <small id="password-help">
+                  <small id="password-help" className="space-hint">
                     Use 10–128 characters. If you already registered, your original password signs you in
                     without changing your profile.
                   </small>
                 )}
-                {create && role && role !== 'student' && <small>This role requires approval.</small>}
-                {message && <p role="alert">{message}</p>}
-                <button type="submit" className="btn primary" disabled={busy}>
-                  {busy ? 'Please wait…' : create ? 'Sign up' : 'Log in'}
-                  <ArrowRight aria-hidden="true" />
+                {create && role && role !== 'student' && (
+                  <small className="space-hint">
+                    {role === 'admin'
+                      ? 'The first admin account is activated automatically; additional admins require approval.'
+                      : 'This role requires approval.'}
+                  </small>
+                )}
+                {message && (
+                  <p role="alert" className="space-alert">
+                    <CircleAlert className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{message}</span>
+                  </p>
+                )}
+                <button type="submit" className="space-btn-primary" disabled={busy}>
+                  {busy && <LoaderCircle className="w-4 h-4 space-spin" aria-hidden="true" />}
+                  <span>{busy ? 'Please wait…' : create ? 'Sign up' : 'Log in'}</span>
+                  {!busy && <ArrowRight className="space-btn-arrow w-4 h-4" aria-hidden="true" />}
                 </button>
-              </>
-            )}
+              </div>
+            ) : !role && !create ? (
+              <p className="space-note">Select a role to sign in or create an account.</p>
+            ) : null}
           </form>
-          {pending && <p role="status">{message}</p>}
-          <Link className="link" to={create ? '/login' : '/register'} state={{ role, email, switchAccount: create }}>
-            {create ? 'Already registered? Log in' : 'Sign up for this role'}
-          </Link>
-        </div>
-      </section>
-    </div>
+
+          {pending && (
+            <p role="status" className="space-status" style={{ marginTop: '1rem' }}>
+              {message}
+            </p>
+          )}
+
+          <p className="space-switch-row">
+            {create ? 'Already registered?' : 'New to CampusConnect?'}
+            <Link
+              className="space-switch-link"
+              to={create ? '/login' : '/register'}
+              state={{ role, email, switchAccount: create }}
+            >
+              {create ? 'Log in' : 'Sign up for this role'}
+            </Link>
+          </p>
+        </section>
+      </div>
+    </>
   )
 }

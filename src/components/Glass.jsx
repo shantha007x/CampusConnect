@@ -49,8 +49,10 @@ export function GlassModal({ title, children, onClose, drawer = false, busy = fa
   const id = useId()
   useEffect(() => {
     const dialog = ref.current
-    dialog.showModal()
-    return () => dialog.close()
+    if (!dialog.open) dialog.showModal()
+    return () => {
+      if (dialog.open) dialog.close()
+    }
   }, [])
   return (
     <dialog
@@ -157,7 +159,7 @@ export function Stats({ items, className = '' }) {
             <Icon />
           </span>
           <div>
-            <strong key={value}>{value.toLocaleString()}</strong>
+            <strong key={value}>{(value ?? 0).toLocaleString()}</strong>
             <small>{label}</small>
           </div>
         </div>

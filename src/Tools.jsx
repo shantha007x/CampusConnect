@@ -3,10 +3,11 @@ import { Command, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { GlassModal, Data } from './components/Glass'
 import { useData } from './services/useData'
+import { getStored, setStored } from './services/programs'
 import { useAuth } from './context/AuthContext'
 function Results({ q, close }) {
   const { user } = useAuth()
-  const data = useData('/programs', '/departments', user && '/campus/search')
+  const data = useData(user && '/programs', user && '/departments', user && '/campus/search')
   const paths = [
     '/',
     '/explore',
@@ -29,29 +30,37 @@ function Results({ q, close }) {
         ]
       : ['/login', '/register']),
   ]
+  const pageMatches = paths
+    .map((p) => [p, p === '/' ? 'Home' : p.split('/').slice(1).join(' / ')])
+    .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
   return (
-    <Data query={data}>
-      {(d) => (
-        <div className="stack">
-          {[
-            ...paths.map((p) => [
-              p,
-              p === '/' ? 'Home' : p.split('/').slice(1).join(' / '),
-            ]),
-            ...d.programs.map((p) => ['/programs/' + p.id, p.title]),
-            ...d.departments.map((x) => ['/departments/' + x.id, x.name]),
-            ...(d.hits || []).map((h) => [h.path, h.label]),
-          ]
-            .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
-            .slice(0, 12)
-            .map(([p, v], i) => (
-              <Link className="btn" key={p + i} to={p} onClick={close}>
-                {v}
-              </Link>
-            ))}
-        </div>
+    <div className="stack">
+      {pageMatches.slice(0, 12).map(([p, v], i) => (
+        <Link className="btn" key={p + i} to={p} onClick={close}>
+          {v}
+        </Link>
+      ))}
+      {user && (
+        <Data query={data}>
+          {(d) => (
+            <>
+              {[
+                ...(d.programs || []).map((p) => ['/programs/' + p.id, p.title]),
+                ...(d.departments || []).map((x) => ['/departments/' + x.id, x.name]),
+                ...(d.hits || []).map((h) => [h.path, h.label]),
+              ]
+                .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
+                .slice(0, Math.max(0, 12 - pageMatches.length))
+                .map(([p, v], i) => (
+                  <Link className="btn" key={p + i} to={p} onClick={close}>
+                    {v}
+                  </Link>
+                ))}
+            </>
+          )}
+        </Data>
       )}
-    </Data>
+    </div>
   )
 }
 export default function Tools() {
@@ -63,13 +72,13 @@ export default function Tools() {
     Object.fromEntries(
       ['theme', 'motion', 'solid', 'accent'].map((k) => [
         k,
-        localStorage.getItem('cc-' + k) || '',
+        getStored('cc-' + k, ''),
       ]),
     ),
   )
   useEffect(() => {
     function key(e) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') {
         e.preventDefault()
         O(true)
       }
@@ -89,7 +98,7 @@ export default function Tools() {
     function apply() {
       for (const [k, v] of Object.entries(prefs)) {
         document.documentElement.dataset[k] = v
-        localStorage.setItem('cc-' + k, v)
+        setStored('cc-' + k, v)
       }
       if (prefs.theme === 'System')
         document.documentElement.dataset.theme = media.matches
@@ -158,9 +167,9 @@ export default function Tools() {
               <label>
                 Campus headings and dates
                 <select
-                  defaultValue={localStorage.ccLang || 'en-IN'}
+                  defaultValue={getStored('ccLang', 'en-IN')}
                   onChange={(e) => {
-                    localStorage.ccLang = e.target.value
+                    setStored('ccLang', e.target.value)
                     location.reload()
                   }}
                 >

@@ -64,7 +64,7 @@ export function DashboardLayout() {
           className="row"
           onClick={() => setOpen(false)}
         >
-          <span className="tile-icon">{user.full_name[0].toUpperCase()}</span>
+          <span className="tile-icon">{(user.full_name?.trim()[0] || '?').toUpperCase()}</span>
           <div>
             <strong>{user.full_name}</strong>
             <div className="sub capitalize">{user.role}</div>

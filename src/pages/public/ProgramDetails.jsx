@@ -8,7 +8,8 @@ import { useData } from '@/services/useData'
 import { available, when, seats, sessionDay, editable } from '@/services/programs'
 import api, { messageOf } from '@/services/api'
 export function ProgramDetails() {
-  const id = encodeURIComponent(useParams().id)
+  const rawId = useParams().id
+  const id = encodeURIComponent(rawId)
   const { user } = useAuth()
   const student = user?.role === 'student'
   const query = useData('/programs/' + id, student && '/registrations/program/' + id)
@@ -25,7 +26,7 @@ export function ProgramDetails() {
         await api.delete('/registrations/' + reg.id)
         toast(reg.status === 'waitlisted' ? 'You left the waitlist.' : 'Registration cancelled.')
       } else {
-        const { data } = await api.post('/registrations', { program_id: id })
+        const { data } = await api.post('/registrations', { program_id: rawId })
         toast(
           data.registration.status === 'registered' ? 'Registration confirmed.' : 'You joined the waitlist.',
         )

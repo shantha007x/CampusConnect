@@ -39,8 +39,8 @@ export function AuthProvider({ children }) {
         !checking &&
         token &&
         err.response?.status === 401 &&
-        !err.config.url.startsWith('/auth/') &&
-        err.config.headers['X-Campus-Session'] === token
+        !err.config?.url?.startsWith('/auth/') &&
+        err.config?.headers?.['X-Campus-Session'] === token
       ) {
         checking = true
         try {
@@ -80,6 +80,12 @@ export function AuthProvider({ children }) {
       U(null)
       location.replace('/login')
     } catch (e) {
+      if (e.response?.status === 401) {
+        setSession(null)
+        U(null)
+        location.replace('/login')
+        return
+      }
       alert(messageOf(e))
     }
   }

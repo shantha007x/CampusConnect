@@ -1,3 +1,155 @@
+function tursoPipelineUrl(rawUrl) {
+  const normalized = String(rawUrl || '')
+    .trim()
+    .replace(/^(libsql|turso):\/\//i, 'https://')
+    .replace(/\/+$/, '')
+  let parsed
+  try {
+    parsed = new URL(normalized)
+  } catch {
+    throw new Error('Invalid TURSO_DATABASE_URL.')
+  }
+  if (!['https:', 'http:'].includes(parsed.protocol))
+    throw new Error('Invalid TURSO_DATABASE_URL protocol.')
+  return normalized + '/v2/pipeline'
+}
+function encodeTursoArg(value) {
+  if (value === null || value === undefined) return { type: 'null' }
+  if (typeof value === 'boolean') return { type: 'integer', value: value ? '1' : '0' }
+  if (typeof value === 'bigint') return { type: 'integer', value: value.toString() }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return { type: 'null' }
+    return Number.isInteger(value)
+      ? { type: 'integer', value: String(value) }
+      : { type: 'float', value }
+  }
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
+    let binary = ''
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+    return { type: 'blob', base64: btoa(binary) }
+  }
+  return { type: 'text', value: String(value) }
+}
+function decodeTursoCell(cell) {
+  if (!cell || cell.type === 'null') return null
+  if (cell.type === 'integer' || cell.type === 'float') return Number(cell.value)
+  if (cell.type === 'blob') return cell.base64
+  return cell.value
+}
+function decodeTursoResult(result) {
+  const cols = result?.cols || []
+  const rows = (result?.rows || []).map((row) => {
+    const obj = {}
+    for (let i = 0; i < cols.length; i++) obj[cols[i].name] = decodeTursoCell(row[i])
+    return obj
+  })
+  return {
+    results: rows,
+    meta: {
+      changes: result?.affected_row_count ?? 0,
+      last_insert_rowid:
+        result?.last_insert_rowid === null || result?.last_insert_rowid === undefined
+          ? null
+          : Number(result.last_insert_rowid),
+    },
+  }
+}
+function createTursoDB(rawUrl, authToken) {
+  const endpoint = tursoPipelineUrl(rawUrl)
+  if (endpoint.startsWith('https://') && !authToken)
+    throw new Error('TURSO_AUTH_TOKEN is required for remote Turso databases.')
+  const headers = { 'Content-Type': 'application/json' }
+  if (authToken) headers.Authorization = `Bearer ${authToken}`
+  async function pipeline(requests) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ requests }),
+    })
+    if (!res.ok) throw new Error(`Turso request failed (HTTP ${res.status}).`)
+    const data = await res.json()
+    if (!Array.isArray(data?.results)) throw new Error('Invalid Turso response.')
+    return data.results
+  }
+  async function executeOne(stmtObj) {
+    const [res] = await pipeline([
+      { type: 'execute', stmt: stmtObj },
+      { type: 'close' },
+    ])
+    if (res?.type === 'error') throw new Error(res.error?.message || 'Database error.')
+    return decodeTursoResult(res?.response?.result)
+  }
+  function makeStatement(sql, bound = []) {
+    return {
+      _stmt: () => ({ sql, args: bound.map(encodeTursoArg) }),
+      bind(...args) {
+        return makeStatement(sql, args)
+      },
+      async first() {
+        const { results } = await executeOne(this._stmt())
+        return results[0] ?? null
+      },
+      async all() {
+        const { results, meta } = await executeOne(this._stmt())
+        return { results, meta }
+      },
+      async run() {
+        const { meta } = await executeOne(this._stmt())
+        return { meta }
+      },
+    }
+  }
+  return {
+    prepare(sql) {
+      return makeStatement(sql)
+    },
+    async batch(statements) {
+      if (!statements.length) return []
+      const n = statements.length
+      const commitStep = n + 1
+      const steps = [
+        { stmt: { sql: 'BEGIN IMMEDIATE', args: [] } },
+        ...statements.map((s, i) => ({
+          stmt: s._stmt(),
+          condition: { type: 'ok', step: i },
+        })),
+        {
+          stmt: { sql: 'COMMIT', args: [] },
+          condition: { type: 'ok', step: n },
+        },
+        {
+          stmt: { sql: 'ROLLBACK', args: [] },
+          condition: {
+            type: 'and',
+            conds: [
+              { type: 'ok', step: 0 },
+              { type: 'not', cond: { type: 'ok', step: commitStep } },
+            ],
+          },
+        },
+      ]
+      const [res] = await pipeline([
+        { type: 'batch', batch: { steps } },
+        { type: 'close' },
+      ])
+      if (res?.type === 'error') throw new Error(res.error?.message || 'Database batch error.')
+      const batchResult = res?.response?.result
+      const stepErrors = batchResult?.step_errors || []
+      const stepResults = batchResult?.step_results || []
+      for (let i = 0; i <= commitStep; i++) {
+        if (stepErrors[i]) throw new Error(stepErrors[i].message || 'Database batch error.')
+      }
+      return statements.map((_, i) => decodeTursoResult(stepResults[i + 1]))
+    },
+  }
+}
+function resolveDB(env) {
+  if (env?.TURSO_DATABASE_URL)
+    return createTursoDB(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN)
+  if (env?.DB) return env.DB
+  throw new Error('Database not configured.')
+}
 // AVS Engineering College, Salem — https://avsenggcollege.ac.in/ (Departments)
 const campusDepartments = [
   ['AI & DS', 'Artificial Intelligence and Data Science'],
@@ -80,19 +232,36 @@ async function passwordProof(password, salt, stored) {
     ),
   )
 }
-function profile(a) {
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    assert(false, 'Invalid path.', 400)
+  }
+}
+function profile(a, depts = []) {
   if (!a) return null
   const { identity, login_email, ...u } = a
-  return { ...u, email: login_email || u.email, is_active: !!u.is_active }
+  const department = u.department_id
+    ? depts.find((d) => d.id === u.department_id) || null
+    : null
+  return {
+    ...u,
+    email: login_email || u.email,
+    is_active: !!u.is_active,
+    department: department
+      ? { id: department.id, name: department.name, code: department.code }
+      : null,
+  }
 }
 function details(b, role) {
   const full_name = input(b.full_name, 90),
-    academic_year = ['faculty','organiser'].includes(role) ? 0 : Number(b.academic_year || 0)
+    academic_year = ['faculty','organiser','admin'].includes(role) ? 0 : Number(b.academic_year || 0)
   assert(
     full_name.length >= 2 &&
       Number.isInteger(academic_year) &&
       academic_year >= 0 &&
-      academic_year <= 6,
+      academic_year <= 4,
     'Check name and academic year.',
     422,
   )
@@ -131,8 +300,9 @@ async function handle(req, env) {
     'Invalid request.',
     400,
   )
+  const db = resolveDB(env)
   const stmt = (sql, ...args) =>
-    args.length ? env.DB.prepare(sql).bind(...args) : env.DB.prepare(sql)
+    args.length ? db.prepare(sql).bind(...args) : db.prepare(sql)
   const first = (...args) => stmt(...args).first(),
     all = async (...args) => (await stmt(...args).all()).results,
     run = (...args) => stmt(...args).run()
@@ -144,8 +314,47 @@ async function handle(req, env) {
       Date.now(),
       sessionHash,
     )
+  const catalog = (kind) =>
+    all('SELECT id,name,code FROM catalog WHERE kind=? ORDER BY name', kind)
+  const departmentsForCampus = async () => departmentList(await catalog('departments'))
+  const randomContactId = () => {
+    const n = new Uint32Array(1)
+    crypto.getRandomValues(n)
+    return String(100000 + (n[0] % 900000))
+  }
+  const ensureContactId = async (account) => {
+    if (!account) return null
+    if (account.contact_id && /^\d{6}$/.test(account.contact_id)) return account.contact_id
+    for (let i = 0; i < 12; i++) {
+      const candidate = randomContactId()
+      try {
+        const res = await run(
+          'UPDATE accounts SET contact_id=? WHERE id=? AND (contact_id IS NULL OR length(contact_id) != 6)',
+          candidate,
+          account.id,
+        )
+        if (res.meta.changes === 1) {
+          account.contact_id = candidate
+          return candidate
+        }
+        const row = await first('SELECT contact_id FROM accounts WHERE id=?', account.id)
+        if (row?.contact_id) {
+          account.contact_id = row.contact_id
+          return row.contact_id
+        }
+      } catch (err) {
+        if (!/unique constraint/i.test(String(err))) throw err
+      }
+    }
+    throw new Error('Could not assign contact ID.')
+  }
+  const userProfile = async (account) => {
+    if (!account) return null
+    await ensureContactId(account)
+    return profile(account, await departmentsForCampus())
+  }
   if (method === 'GET' && path === '/auth/me')
-    return { user: profile(await current()) }
+    return { user: await userProfile(await current()) }
   if (method === 'POST' && path === '/auth/logout') {
     await run(
       'DELETE FROM selections WHERE identity=? AND session_hash=?',
@@ -265,19 +474,27 @@ async function handle(req, env) {
           ),
         )
       } else {
-        const active =
+        const preApproved =
           role === 'student' ||
           (role === 'admin' && (await digest(email)) === ownerHash)
         changes.push(
           stmt(
-            'INSERT INTO accounts(id,identity,email,role,full_name,academic_year,is_active,created_at,college,department_name) VALUES(?,?,?,?,?,?,?,?,?,?)',
+            `INSERT INTO accounts(id,identity,email,role,full_name,academic_year,is_active,created_at,college,department_name)
+             SELECT ?,?,?,?,?,?,
+               CASE
+                 WHEN ? = 1 THEN 1
+                 WHEN ? = 'admin' AND NOT EXISTS (SELECT 1 FROM accounts WHERE role = 'admin') THEN 1
+                 ELSE 0
+               END,
+               ?,?,?`,
             id,
             identity,
             email,
             role,
             name,
             year,
-            active ? 1 : 0,
+            preApproved ? 1 : 0,
+            role,
             iso(),
             college,
             dept,
@@ -285,7 +502,7 @@ async function handle(req, env) {
         )
       }
       try {
-        await env.DB.batch([...changes, save])
+        await db.batch([...changes, save])
       } catch (err) {
         if (/unique constraint/i.test(String(err)))
           assert(false, 'This email and role are already registered.', 409)
@@ -302,7 +519,7 @@ async function handle(req, env) {
       Date.now() + 8 * 3600000,
       await digest(session),
     )
-    return { user: profile({ ...member, login_email: loginEmail }), session }
+    return { user: await userProfile({ ...member, login_email: loginEmail }), session }
   }
   const me = await current()
   assert(me, 'Please log in.', 401)
@@ -312,6 +529,7 @@ async function handle(req, env) {
     post = method === 'POST'
   if (path === '/auth/profile' && method === 'PUT') {
     const [name, year] = details(b, me.role)
+    assert(me.role !== 'student' || year, 'Select your academic year.', 422)
     await run(
       'UPDATE accounts SET full_name=?, academic_year=?,college=?,department_name=? WHERE id=?',
       name,
@@ -320,7 +538,7 @@ async function handle(req, env) {
       input(b.department_name, 120),
       me.id,
     )
-    return { user: profile(await current()) }
+    return { user: await userProfile(await current()) }
   }
   if (path.startsWith('/admin/')) assert(admin)
   const requests = () => all(`SELECT a.id, a.full_name, a.role, a.created_at, a.department_id,
@@ -329,9 +547,6 @@ async function handle(req, env) {
       WHERE a.is_active=0 AND a.suspended=0 AND a.role IN ('faculty','organiser')
       ORDER BY a.created_at DESC`)
   if (path === '/admin/requests' && get) return { requests: await requests() }
-  const catalog = (kind) =>
-    all('SELECT id,name,code FROM catalog WHERE kind=? ORDER BY name', kind)
-  const departmentsForCampus = async () => departmentList(await catalog('departments'))
   if (path === '/admin/faculty-count' && post) {
     const count = b.count
     if (count === null) {
@@ -345,17 +560,19 @@ async function handle(req, env) {
     }
     return { count }
   }
-  if (path === '/admin/users' && get)
+  if (path === '/admin/users' && get) {
+    const depts = await departmentsForCampus()
     return {
       users: (
-        await all(`SELECT a.id, a.full_name, a.role, a.is_active, a.department_id,
-                         a.department_name, a.academic_year, a.college, a.created_at,
+        await all(`SELECT a.id, a.full_name, a.role, a.is_active, a.suspended, a.department_id,
+                         a.department_name, a.academic_year, a.college, a.contact_id, a.created_at,
                          c.login_email AS email
                     FROM accounts a
                     LEFT JOIN credentials c ON c.member = a.id AND c.role = a.role
                    ORDER BY a.is_active, a.created_at DESC`)
-      ).map(profile),
+      ).map((u) => profile(u, depts)),
     }
+  }
   if (path.startsWith('/admin/membership/') && post) {
     const id = path.split('/').pop(),
       a = await first('SELECT * FROM accounts WHERE id=?', id)
@@ -374,7 +591,7 @@ async function handle(req, env) {
       department = b.department_id || department
       assert((await departmentsForCampus()).some(d => d.id === department), 'Select a department to approve this account.', 422)
     }
-    await env.DB.batch([
+    await db.batch([
       stmt('UPDATE accounts SET is_active=?,suspended=?,department_id=? WHERE id=?',
         b.approve ? 1 : 0, b.approve ? 0 : 1, department, id),
       stmt('DELETE FROM selections WHERE member=?', id),
@@ -391,6 +608,10 @@ async function handle(req, env) {
       const match = options.find(d => d.name.toLowerCase() === name.toLowerCase())
       if (match) return { ok: true, item: match }
       assert(!options.some(d => d.code?.toLowerCase() === code.toLowerCase()), 'Department code already exists.', 409)
+    } else {
+      const options = await catalog('categories')
+      const match = options.find(c => c.name.toLowerCase() === name.toLowerCase())
+      if (match) return { ok: true, item: match }
     }
     const item = await first(
       'INSERT INTO catalog(id,kind,name,code) VALUES(?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET name=excluded.name RETURNING id,name,code',
@@ -400,11 +621,12 @@ async function handle(req, env) {
   }
   if (path === '/admin/assign' && post) {
     assert((await departmentsForCampus()).some(d => d.id === b.department_id))
-    await run(
+    const result = await run(
       'UPDATE accounts SET department_id=? WHERE id=?',
       b.department_id,
       input(b.id),
     )
+    assert(result.meta.changes === 1, 'Account not found.', 404)
     return { ok: true }
   }
   const depts = await departmentsForCampus(),
@@ -427,7 +649,9 @@ async function handle(req, env) {
       ...(admin ? { enrollment_count: count(r.id) } : {}),
       registered_count: Math.min(count(r.id), v.capacity),
       sessions: v.sessions || [],
+      sessions_count: (v.sessions || []).length,
       department_name: depts.find((x) => x.id === v.department_id)?.name,
+      department_code: depts.find((x) => x.id === v.department_id)?.code,
       category_name: cats.find((x) => x.id === v.category_id)?.name,
     }
   })
@@ -537,7 +761,13 @@ async function handle(req, env) {
           .toLowerCase()
           .includes((q.get('search') || '').toLowerCase()),
     )
-    if (q.get('sort') !== 'recent')
+    if (q.get('sort') === 'popular')
+      list.sort(
+        (a, b) =>
+          b.registered_count - a.registered_count ||
+          Date.parse(a.start_date) - Date.parse(b.start_date),
+      )
+    else if (q.get('sort') !== 'recent')
       list.sort((a, b) => Date.parse(a.start_date) - Date.parse(b.start_date))
     return { programs: list }
   }
@@ -546,10 +776,12 @@ async function handle(req, env) {
     return { programs: programs.filter((p) => admin || p.created_by === me.id) }
   }
   if (path.startsWith('/programs/') || path === '/programs') {
-    const [, _, id, action] = path.split('/'),
+    const [, _, id, action, extra] = path.split('/'),
       p = programs.find((x) => x.id === id)
+    assert(!extra, 'Invalid program path.', 404)
     const allowed = staff && (admin || p?.created_by === me.id)
     if (get) {
+      assert(id && !action, 'Invalid program path.', 404)
       const program = allowed ? p : published.find((x) => x.id === id)
       assert(program, 'Program unavailable.', 404)
       return { program }
@@ -563,20 +795,22 @@ async function handle(req, env) {
           ['approve', 'reject'].includes(b.decision),
       )
       const status = b.decision === 'approve' ? 'Registration open' : 'Rejected'
-      await run(
+      const result = await run(
         "UPDATE programs SET status=?,data=json_set(data,'$.review_note',?) WHERE id=? AND status='Submitted'",
         status,
         String(b.note || '').slice(0, 500),
         id,
       )
+      assert(result.meta.changes === 1, 'Program changed. Refresh the list.', 409)
       return { program: { ...p, status } }
     }
     assert(!id || (admin && method === 'DELETE') || ['Draft', 'Rejected'].includes(p.status))
     if (action === 'submit' && post) {
-      await run(
+      const result = await run(
         "UPDATE programs SET status='Submitted' WHERE id=? AND status IN ('Draft','Rejected')",
         id,
       )
+      assert(result.meta.changes === 1, 'Program changed or cannot be submitted. Refresh the list.', 409)
       return { ok: true }
     }
     if (id && method === 'DELETE') {
@@ -590,7 +824,10 @@ async function handle(req, env) {
       assert(result.meta.changes === 1, 'Program changed or cannot be deleted. Refresh the list.', 409)
       return { ok: true }
     }
+    assert(!action, 'Invalid program path.', 404)
     assert((!id && post) || (id && method === 'PUT'))
+    if (id && b.expected_updated_at && b.expected_updated_at !== p.updated_at)
+      assert(false, 'Program was updated elsewhere. Reload and try again.', 409)
     assert(admin || (me.department_id && me.department_id === b.department_id))
     const data = {
       title: input(b.title),
@@ -612,6 +849,11 @@ async function handle(req, env) {
       'contact_details',
     ])
       data[k] = typeof b[k] === 'string' ? b[k] : null
+    assert(
+      !data.format || ['On campus', 'Online', 'Hybrid'].includes(data.format),
+      'Choose a valid format.',
+      422,
+    )
     data.faculty_count = b.faculty_count === undefined ? (p?.faculty_count ?? null) : b.faculty_count
     assert(
       data.faculty_count === null || (Number.isSafeInteger(data.faculty_count) && data.faculty_count >= 0),
@@ -622,30 +864,54 @@ async function handle(req, env) {
     assert(
       Number.isInteger(data.capacity) &&
         data.capacity > 0 &&
+        data.capacity <= 100000 &&
         Number.isFinite(Date.parse(data.start_date)) &&
         depts.some((d) => d.id === data.department_id) &&
         cats.some((c) => c.id === data.category_id),
       'Check department, category, date and capacity.',
       422,
     )
+    if (data.end_date) {
+      assert(
+        Number.isFinite(Date.parse(data.end_date)) &&
+          Date.parse(data.end_date) >= Date.parse(data.start_date),
+        'End date cannot be before the start date.',
+        422,
+      )
+    }
+    if (data.registration_deadline) {
+      assert(
+        Number.isFinite(Date.parse(data.registration_deadline)) &&
+          Date.parse(data.registration_deadline) < Date.parse(data.start_date),
+        'Registration deadline must be before the start date.',
+        422,
+      )
+    }
     data.sessions = Array.isArray(b.sessions)
-      ? b.sessions.map((s) => ({
-          id: uuid(),
-          title: input(s.title),
-          start_time: input(s.start_time),
-          end_time: input(s.end_time),
-          session_date: input(s.session_date),
-          venue: String(s.venue || ''),
-        }))
+      ? b.sessions.map((s) => {
+          const start_time = input(s.start_time)
+          const end_time = input(s.end_time)
+          assert(end_time > start_time, 'Session end time must be after its start time.', 422)
+          return {
+            id: uuid(),
+            title: input(s.title),
+            start_time,
+            end_time,
+            session_date: input(s.session_date),
+            venue: typeof s.venue === 'string' ? s.venue.trim().slice(0, 150) : '',
+            trainer_name: typeof s.trainer_name === 'string' ? s.trainer_name.trim().slice(0, 150) : '',
+          }
+        })
       : []
     const key = id || uuid()
-    if (id)
-      await run(
+    if (id) {
+      const result = await run(
         "UPDATE programs SET data=? WHERE id=? AND status IN ('Draft','Rejected')",
         JSON.stringify(data),
         id,
       )
-    else
+      assert(result.meta.changes === 1, 'Program changed or cannot be edited. Refresh the list.', 409)
+    } else
       await run(
         "INSERT INTO programs VALUES(?,?,'Draft',?,?)",
         key,
@@ -699,12 +965,73 @@ async function handle(req, env) {
       })),
     }
   if (path === '/campus/ask' && post) {
+    const question = input(b.question, 600)
+    const needle = question.toLowerCase()
     const events = published.filter((p) =>
-      p.title.toLowerCase().includes(input(b.question, 600).toLowerCase()),
+      [p.title, p.description, p.department_name, p.category_name, p.venue]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(needle),
     )
-    return {
+    const fallback = {
       events,
       answer: 'Local program search · ' + events.length + ' results',
+    }
+    const apiKey = env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY
+    if (!b.consent || !apiKey) return fallback
+    const model = env?.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+    const baseUrl = (env?.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '')
+    const contextPrograms = (events.length ? events : published).slice(0, 15).map((p) => ({
+      title: p.title,
+      department: p.department_name || '',
+      category: p.category_name || '',
+      format: p.format || '',
+      venue: p.venue || '',
+      start_date: p.start_date || '',
+      seats_left: Math.max(0, (p.capacity || 0) - (p.registered_count || 0)),
+      description: String(p.description || '').slice(0, 300),
+    }))
+    try {
+      const res = await fetch(
+        `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: 'You are the CampusConnect assistant. Answer concisely using only the provided published campus programs. Never invent programs, dates, or venues. If none match, say so clearly.',
+                },
+              ],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Question: ${question}\n\nPublished programs:\n${JSON.stringify(contextPrograms)}`,
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      )
+      if (!res.ok) return { ...fallback, answer: fallback.answer + ' (AI provider unavailable)' }
+      const data = await res.json()
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.map((part) => part?.text || '')
+        .join('')
+        .trim()
+      if (!text) return fallback
+      return { events, answer: text }
+    } catch {
+      return { ...fallback, answer: fallback.answer + ' (AI provider unavailable)' }
     }
   }
   const personal = ['Skills', 'Projects', 'Applications', 'Resume', 'Timetable']
@@ -722,13 +1049,14 @@ async function handle(req, env) {
       assert(me.department_id, 'Department required.')
       audience = me.department_id
     } else if (kind === 'Messages') {
-      assert(
-        await first(
-          'SELECT id FROM accounts WHERE id=? AND is_active=1',
-          input(peer),
-        ),
+      const peerId = input(peer)
+      const target = await first(
+        'SELECT id FROM accounts WHERE (contact_id=? OR id=?) AND is_active=1',
+        peerId,
+        peerId,
       )
-      audience = [me.id, peer].sort().join(':')
+      assert(target)
+      audience = [me.id, target.id].sort().join(':')
     } else
       assert(
         [
@@ -744,34 +1072,56 @@ async function handle(req, env) {
   }
   const entries = (kind, audience) =>
     all(
-      'SELECT p.*,a.full_name FROM posts p JOIN accounts a ON p.authorId=a.id WHERE p.kind=? AND p.audience=? ORDER BY p.created DESC LIMIT 100',
+      'SELECT p.*,a.full_name,a.contact_id AS author_contact_id FROM posts p JOIN accounts a ON p.authorId=a.id WHERE p.kind=? AND p.audience=? ORDER BY p.created DESC LIMIT 100',
       kind,
       audience,
     )
   if (path.startsWith('/campus/entries/')) {
-    const key = decodeURIComponent(path.split('/').pop())
+    const key = safeDecode(path.split('/').pop())
     if (method === 'DELETE') {
-      await run('DELETE FROM posts WHERE id=? AND authorId=?', key, me.id)
+      const existing = await first('SELECT id, authorId, kind FROM posts WHERE id=?', key)
+      assert(existing, 'Entry not found.', 404)
+      const canModerate = admin && !['Messages', 'Department', ...personal].includes(existing.kind)
+      assert(existing.authorId === me.id || canModerate)
+      await run('DELETE FROM posts WHERE id=?', key)
       return { ok: true }
     }
     if (method === 'PUT') {
-      await run(
+      const result = await run(
         'UPDATE posts SET title=?,body=? WHERE id=? AND authorId=?',
         input(b.title),
         input(b.body, 5000),
         key,
         me.id,
       )
+      if (!result.meta.changes) {
+        const existing = await first('SELECT id FROM posts WHERE id=?', key)
+        assert(existing, 'Entry not found.', 404)
+        assert(false)
+      }
       return { ok: true }
     }
     const audience = await board(key, b.peer || url.searchParams.get('peer'))
-    if (get)
+    if (get) {
+      const rows = await entries(key, audience)
+      const assigned = new Map()
+      for (const row of rows) {
+        if (!row.author_contact_id || !/^\d{6}$/.test(row.author_contact_id)) {
+          if (!assigned.has(row.authorId))
+            assigned.set(
+              row.authorId,
+              await ensureContactId({ id: row.authorId, contact_id: row.author_contact_id }),
+            )
+          row.author_contact_id = assigned.get(row.authorId)
+        }
+      }
       return {
-        items: (await entries(key, audience)).map((i) => ({
+        items: rows.map((i) => ({
           ...i,
           author: { full_name: i.full_name },
         })),
       }
+    }
     assert(
       post && (!official.includes(key) || staff) && (key !== 'Map' || admin),
     )

@@ -52,6 +52,7 @@ export function AdminDashboard() {
     }
   },[revision])
   const [account, manage] = useState(null)
+  const [roleFilter, setRoleFilter] = useState('all')
   const [review, setReview] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -103,7 +104,7 @@ export function AdminDashboard() {
           <button className="btn primary" onClick={()=>manage(r)}>Review request</button>
         </div>)}
       </section>
-      <CatalogSetup/>
+      <CatalogSetup onSaved={query.reload} />
       <Data query={query}>
         {({ stats: s, pending_programs: list }) => (
           <div className="stack">
@@ -182,46 +183,81 @@ export function AdminDashboard() {
       </Data>
       <h2 className="mt-10 mb-5">User directory</h2>
       <Data query={users}>
-        {({ users }) => (
-          <div className="panel directory">
-            <table aria-label="Users">
-              <thead>
-                <tr>
-                  {['Name', 'Email', 'Department', 'Role', 'Access'].map(
-                    (h) => (
-                      <th key={h} scope="col">
-                        {h}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>{u.full_name}</td>
-                    <td><span style={{ overflowWrap: 'anywhere' }}>{u.email || 'Email not registered'}</span></td>
-                    <td>
-                      {u.department
-                        ? u.department.code + ' · ' + u.department.name
-                        : 'Unassigned'}
-                    </td>
-                    <td>
-                      <span className="badge capitalize">{u.role}</span>
-                    </td>
-                    <td>
-                      {(
-                        <button className="btn" onClick={() => manage(u)}>
-                          {u.is_active ? 'Manage' : 'Review request'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+        {({ users }) => {
+          const groups = {
+            all: ['All', users],
+            student: ['Students', users.filter((u) => u.role === 'student')],
+            faculty: ['Staff', users.filter((u) => u.role === 'faculty')],
+            organiser: ['Organisers', users.filter((u) => u.role === 'organiser')],
+            admin: ['Admins', users.filter((u) => u.role === 'admin')],
+          }
+          const [activeLabel, visibleUsers] = groups[roleFilter] || groups.all
+          return (
+            <div className="stack">
+              <div className="actions" role="group" aria-label="Filter users by role">
+                {Object.entries(groups).map(([key, [label, rows]]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="btn tab"
+                    aria-pressed={roleFilter === key}
+                    onClick={() => setRoleFilter(key)}
+                  >
+                    {label} ({rows.length})
+                  </button>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+              </div>
+              {visibleUsers.length ? (
+                <div className="panel directory">
+                  <table aria-label="Users">
+                    <thead>
+                      <tr>
+                        {['Name', 'Email', 'Department', 'Role', 'Access'].map(
+                          (h) => (
+                            <th key={h} scope="col">
+                              {h}
+                            </th>
+                          ),
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleUsers.map((u) => (
+                        <tr key={u.id}>
+                          <td>{u.full_name}</td>
+                          <td><span style={{ overflowWrap: 'anywhere' }}>{u.email || 'Email not registered'}</span></td>
+                          <td>
+                            {u.department
+                              ? u.department.code + ' · ' + u.department.name
+                              : 'Unassigned'}
+                            {u.role === 'student' && u.academic_year ? ` · Year ${u.academic_year}` : ''}
+                          </td>
+                          <td>
+                            <span className="badge capitalize">
+                              {u.role === 'faculty' ? 'Staff' : u.role}
+                            </span>
+                            {!u.is_active && (
+                              <span className={'badge ml-2 ' + (u.suspended ? 'bad' : 'wait')}>
+                                {u.suspended ? 'Suspended' : 'Pending'}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <button className="btn" onClick={() => manage(u)}>
+                              {u.is_active ? 'Manage' : u.suspended ? 'Restore' : 'Review request'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <EmptyState title={`No ${activeLabel.toLowerCase()} found`} />
+              )}
+            </div>
+          )
+        }}
       </Data>
       {account && (
         <Access
@@ -282,6 +318,9 @@ function FacultyCount({ stats, reload }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const toast = useToast()
+  useEffect(() => {
+    setCount(String(stats.reported_faculty ?? ''))
+  }, [stats.reported_faculty])
   async function save(value) {
     if (busy) return
     if (value !== null && (!Number.isSafeInteger(value) || value < 0))

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useData } from './services/useData'
 import { Data } from './components/Glass'
 export function Attachment({ id, peer, title }) {
@@ -32,12 +32,14 @@ export function encode(file) {
 export function Scanner({ onCode }) {
   const [on, S] = useState(false),
     [error, E] = useState('')
+  const videoRef = useRef(null)
   useEffect(() => {
     if (!on) return
     let stopped = false,
       stream,
       timer
-    const video = document.getElementById('scanner')
+    const video = videoRef.current
+    if (!video) return
     function fail() {
       if (!stopped) {
         S(false)
@@ -93,7 +95,7 @@ export function Scanner({ onCode }) {
       >
         {on ? 'Stop camera' : 'Scan QR'}
       </button>
-      {on && <video id="scanner" muted playsInline />}
+      {on && <video ref={videoRef} muted playsInline />}
       {error && <p role="alert">{error}</p>}
     </>
   ) : null

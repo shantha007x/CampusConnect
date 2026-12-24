@@ -101,6 +101,19 @@
 [data-theme='Light'] .hero .btn.glass {
   background: #142348;
 }
+[data-theme='Light'] label {
+  color: var(--text);
+}
+[data-theme='Light'] .tab[aria-pressed='true'] {
+  color: var(--text);
+}
+[data-theme='Light'] .stat:nth-child(4n) .tile-icon {
+  color: var(--lavender);
+}
+[data-theme='Light'] .detail-hero .link,
+[data-theme='Light'] .detail-hero .eyebrow {
+  color: var(--lavender);
+}
 [data-accent='Blue'] .btn.primary {
   background: #1550bc;
   color: white;

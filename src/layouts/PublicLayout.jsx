@@ -37,7 +37,7 @@ export function PublicLayout() {
   const nav = (
     <nav aria-label="Main navigation">
       {links.map(([to, text]) => (
-        <NavLink key={to} to={to} onClick={close}>
+        <NavLink key={to} to={to} end={to === '/'} onClick={close}>
           {text}
         </NavLink>
       ))}
@@ -65,8 +65,9 @@ export function PublicLayout() {
       </Link>
     </>
   )
+  const isAuthPage = pathname === '/login' || pathname === '/register'
   return (
-    <div className={pathname === '/' ? 'home' : ''}>
+    <div className={pathname === '/' ? 'home' : isAuthPage ? 'public-space-mode' : ''}>
       <a className="skip" href="#main">
         Skip to content
       </a>

@@ -1,14 +1,19 @@
 import { useState } from 'react'
 import { Data, GlassModal } from './Glass'
 import { useData } from '../services/useData'
+import { useAuth } from '../context/AuthContext'
 import api, { messageOf } from '../services/api'
 export function Access({ user, close, refresh }) {
+  const { user: current } = useAuth()
   const query = useData('/departments')
-  const approving = !user.is_active && ['faculty','organiser'].includes(user.role)
+  const isSelf = current?.id === user.id
+  const approving = !user.is_active && !user.suspended && ['faculty','organiser'].includes(user.role)
   const [error, E] = useState(''),
     [busy, B] = useState(false)
   async function send(path, body) {
+    if (busy) return
     B(true)
+    E('')
     try {
       await api.post('/admin/' + path, body)
       refresh()
@@ -63,22 +68,33 @@ export function Access({ user, close, refresh }) {
             )
           }
         </Data>
-        {!approving && <button
-          className="btn primary"
-          disabled={busy}
-          onClick={() =>
-            send('membership/' + user.id, { approve: !user.is_active })
-          }
-        >
-          {user.is_active ? 'Suspend access' : 'Approve role'}
-        </button>}
+        {!isSelf && (approving ? (
+          <button
+            className="btn danger"
+            disabled={busy}
+            onClick={() => send('membership/' + user.id, { approve: false })}
+          >
+            Reject request
+          </button>
+        ) : (
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() =>
+              send('membership/' + user.id, { approve: !user.is_active })
+            }
+          >
+            {user.is_active ? 'Suspend access' : 'Approve role'}
+          </button>
+        ))}
         {error && <p role="alert">{error}</p>}
       </div>
     </GlassModal>
   )
 }
-export function CatalogSetup() {
+export function CatalogSetup({ onSaved }) {
   const [msg, M] = useState('')
+  const [busy, setBusy] = useState(false)
   return (
     <details className="panel">
       <summary>Manage departments and categories</summary>
@@ -86,7 +102,10 @@ export function CatalogSetup() {
         className="stack mt-4"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (busy) return
           const form = e.target
+          setBusy(true)
+          M('')
           try {
             await api.post(
               '/admin/catalog',
@@ -94,12 +113,15 @@ export function CatalogSetup() {
             )
             M('Saved.')
             form.reset()
+            onSaved?.()
           } catch (err) {
             M(messageOf(err))
+          } finally {
+            setBusy(false)
           }
         }}
       >
-        <select className="input" name="kind" aria-label="Type">
+        <select className="input" name="kind" aria-label="Type" disabled={busy}>
           <option value="departments">Department</option>
           <option value="categories">Category</option>
         </select>
@@ -109,6 +131,7 @@ export function CatalogSetup() {
           required
           aria-label="Name"
           placeholder="Name"
+          disabled={busy}
         />
         <input
           name="code"
@@ -116,8 +139,9 @@ export function CatalogSetup() {
           aria-label="Code"
           required
           placeholder="Code"
+          disabled={busy}
         />
-        <button className="btn">Save</button>
+        <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         <p role="status">{msg}</p>
       </form>
     </details>

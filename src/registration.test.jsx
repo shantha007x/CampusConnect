@@ -33,7 +33,7 @@ test('student sign-up verifies session before dashboard and survives reload', as
   try {
     render()
     await vi.waitFor(() => expect(el.querySelector('[name=college]')).toBeTruthy())
-    for (const role of ['faculty', 'organiser', 'student']) {
+    for (const role of ['faculty', 'organiser', 'admin', 'student']) {
       el.querySelector('#role-' + role).click()
       await vi.waitFor(() => expect(!!el.querySelector('[name=academic_year]')).toBe(role === 'student'))
     }

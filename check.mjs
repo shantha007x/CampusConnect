@@ -87,6 +87,7 @@ for (const missing of [
     422,
   )
 }
+await call('a', 'auth/register', { role: 'student', full_name: 'Valid Name', academic_year: 5 }, 422)
 db.exec(
   "INSERT INTO accounts(id,identity,email,role,full_name,is_active,created_at) VALUES ('old','legacy','legacy@example.invalid','student','Existing',1,'2026')",
 )
@@ -175,11 +176,25 @@ for (const role of ['faculty', 'admin', 'organiser']) {
     role,
     full_name: 'Approval test',
   })
-  assert.equal(r.pending, true)
-  if (role === 'admin') await call(role,'auth/register',{role,email:'second@example.invalid',full_name:'Other'},409)
-  await call(role, 'auth/login', { role }, 403)
+  if (role === 'admin') {
+    assert.equal(r.user.is_active, true)
+    assert.ok(r.session)
+    await call(role, 'auth/register', { role, email: 'second@example.invalid', full_name: 'Other' }, 409)
+    await call(role, 'auth/logout', {})
+    assert.equal((await call(role, 'auth/login', { role })).user.is_active, true)
+    const secondAdmin = await call('admin-two', 'auth/register', {
+      role: 'admin',
+      email: 'admin-two@example.invalid',
+      full_name: 'Second Admin',
+    })
+    assert.equal(secondAdmin.pending, true)
+    await call('admin-two', 'auth/login', { role: 'admin' }, 403)
+  } else {
+    assert.equal(r.pending, true)
+    await call(role, 'auth/login', { role }, 403)
+  }
 }
-db.exec("UPDATE accounts SET is_active=1 WHERE role='admin'")
+db.exec("UPDATE accounts SET is_active=1 WHERE id=(SELECT id FROM accounts WHERE identity='admin-two')")
 await call('admin', 'auth/login', { role: 'admin' })
 const overview = async () => (await call('admin', 'admin/overview')).stats
 const original = await overview()
@@ -301,10 +316,280 @@ for (const submit of [false,true]) {
 }
 assert.equal((await call('admin','programs/my')).programs.length,0)
 assert.equal((await overview()).total_programs,0)
+// Regression checks for profile department, suspended flag, catalog dedupe, and validation
+await call('a', 'auth/profile', { full_name: 'Test Student', college: 'Test College', department_name: 'AI' }, 422, 'PUT')
+const meA = (await call('a', 'auth/me')).user
+assert.equal(meA.department?.id, cse.id)
+assert.equal(meA.department?.code, cse.code)
+assert.equal(meA.department?.name, cse.name)
+const adminUsers = (await call('admin', 'admin/users')).users
+assert.equal(adminUsers.find(u => u.id === a.user.id).department?.id, cse.id)
+assert.equal(adminUsers.find(u => u.id === a.user.id).suspended, 0)
+assert.ok(adminUsers.some(u => u.suspended === 1))
+await call('admin', 'admin/assign', { id: 'missing-id', department_id: cse.id }, 404)
+const catLower = await call('admin', 'admin/catalog', { kind: 'categories', name: 'CATEGORIES', code: 'CAT' })
+assert.equal(catLower.item.id, (await call('admin', 'categories')).categories[0].id)
+// Regression checks for program metadata, trainer_name, optimistic lock, validation, and sort=popular
+const p1 = (await call('admin', 'programs', {
+  ...fields,
+  title: 'Older Popular',
+  format: 'On campus',
+  start_date: '2099-05-01T10:00Z',
+  sessions: [{ title: 'Intro', session_date: '2099-05-01', start_time: '10:00', end_time: '11:00', trainer_name: 'Dr. Rao' }],
+})).program
+const p1Full = (await call('admin', 'programs/' + p1.id)).program
+assert.equal(p1Full.sessions_count, 1)
+assert.equal(p1Full.department_code, cse.code)
+assert.equal(p1Full.sessions[0].trainer_name, 'Dr. Rao')
+await call('admin', 'programs/' + p1.id, { ...fields, expected_updated_at: 'stale' }, 409, 'PUT')
+await call('admin', 'programs/' + p1.id + '/extra', null, 404)
+await call('admin', 'programs', { ...fields, format: 'Invalid' }, 422)
+await call('admin', 'programs', { ...fields, end_date: '2099-01-01' }, 422)
+await call('admin', 'programs', { ...fields, registration_deadline: '2099-12-01' }, 422)
+await call('admin', 'programs', { ...fields, capacity: 100001 }, 422)
+await call('admin', 'programs', { ...fields, sessions: [{ title: 'Bad', session_date: '2099-10-01', start_time: '12:00', end_time: '10:00' }] }, 422)
+const p2 = (await call('admin', 'programs', { ...fields, title: 'Earlier Unpopular', start_date: '2099-04-01T10:00Z' })).program
+for (const id of [p1.id, p2.id]) {
+  await call('admin', 'programs/' + id + '/submit', {})
+  await call('admin', 'programs/' + id + '/review', { decision: 'approve' })
+}
+await call('a', 'registrations', { program_id: p1.id })
+const popular = (await call('a', 'programs?sort=popular')).programs
+assert.equal(popular[0].id, p1.id)
+// Regression checks for campus entries moderation, trimming, and error handling
+await call('a', 'campus/entries/Community', { title: 'Hello', body: 'World' })
+const [postItem] = (await call('a', 'campus/entries/Community')).items
+assert.match(meA.contact_id, /^\d{6}$/)
+assert.equal(postItem.author_contact_id, meA.contact_id)
+await call('faculty', 'campus/entries/' + postItem.id, null, 403, 'DELETE')
+await call('faculty', 'campus/entries/' + postItem.id, { title: 'X', body: 'Y' }, 403, 'PUT')
+await call('admin', 'campus/entries/' + postItem.id, null, 200, 'DELETE')
+await call('admin', 'campus/entries/' + postItem.id, null, 404, 'DELETE')
+await call('admin', 'campus/entries/%E0%A4%A', null, 400)
+const facultyUser = (await call('faculty', 'auth/me')).user
+assert.match(facultyUser.contact_id, /^\d{6}$/)
+assert.notEqual(facultyUser.contact_id, meA.contact_id)
+await call('a', 'campus/entries/Messages', { title: 'Hi', body: 'There', peer: ' ' + facultyUser.contact_id + ' ' })
+const dmByCode = (await call('a', 'campus/entries/Messages?peer=' + facultyUser.contact_id)).items
+const dmByUuid = (await call('a', 'campus/entries/Messages?peer=' + facultyUser.id)).items
+assert.equal(dmByCode.length, 1)
+assert.equal(dmByUuid.length, 1)
+assert.equal(dmByCode[0].id, dmByUuid[0].id)
 for (const p of ['login', 'register', 'dashboard/student', '']) {
   const res = await app.fetch(new Request('https://test.local/' + p), { DB })
   assert.match(await res.text(), /CampusConnect/)
 }
+// Verify Turso HTTP (/v2/pipeline) backend + scripts/migrate-turso.mjs end-to-end
+const http = await import('node:http')
+const { execFile } = await import('node:child_process')
+const { promisify } = await import('node:util')
+const execFileAsync = promisify(execFile)
+const tursoDb = new DatabaseSync(':memory:')
+const tursoToken = 'turso-test-token'
+const decodeArg = (arg) => {
+  if (!arg || arg.type === 'null') return null
+  if (arg.type === 'integer') return Number(arg.value)
+  if (arg.type === 'float') return Number(arg.value)
+  if (arg.type === 'blob') return Buffer.from(arg.base64, 'base64')
+  return arg.value
+}
+const encodeCell = (val) => {
+  if (val === null || val === undefined) return { type: 'null' }
+  if (typeof val === 'number')
+    return Number.isInteger(val)
+      ? { type: 'integer', value: String(val) }
+      : { type: 'float', value: val }
+  if (typeof val === 'bigint') return { type: 'integer', value: val.toString() }
+  if (val instanceof Uint8Array)
+    return { type: 'blob', base64: Buffer.from(val).toString('base64') }
+  return { type: 'text', value: String(val) }
+}
+const execTursoStmt = (stmt) => {
+  const args = (stmt.args || []).map(decodeArg)
+  const sql = stmt.sql.trim()
+  const returnsRows = /^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql) || /\bRETURNING\b/i.test(sql)
+  const q = tursoDb.prepare(sql)
+  if (returnsRows) {
+    const rawRows = q.all(...args)
+    const cols = rawRows.length
+      ? Object.keys(rawRows[0]).map((name) => ({ name, decltype: null }))
+      : []
+    const rows = rawRows.map((r) => cols.map((c) => encodeCell(r[c.name])))
+    return { cols, rows, affected_row_count: 0, last_insert_rowid: null }
+  }
+  const meta = q.run(...args)
+  return {
+    cols: [],
+    rows: [],
+    affected_row_count: Number(meta.changes || 0),
+    last_insert_rowid: meta.lastInsertRowid ?? null,
+  }
+}
+const evalCond = (cond, stepResults, stepErrors) => {
+  if (!cond) return true
+  if (cond.type === 'ok') return stepResults[cond.step] != null
+  if (cond.type === 'error') return stepErrors[cond.step] != null
+  if (cond.type === 'not') return !evalCond(cond.cond, stepResults, stepErrors)
+  if (cond.type === 'and') return cond.conds.every((c) => evalCond(c, stepResults, stepErrors))
+  if (cond.type === 'or') return cond.conds.some((c) => evalCond(c, stepResults, stepErrors))
+  return false
+}
+const tursoServer = http.createServer(async (req, res) => {
+  assert.equal(req.url, '/v2/pipeline')
+  assert.equal(req.headers.authorization, `Bearer ${tursoToken}`)
+  const chunks = []
+  for await (const c of req) chunks.push(c)
+  const { requests } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  const results = requests.map((r) => {
+    if (r.type === 'close') return { type: 'ok', response: { type: 'close' } }
+    if (r.type === 'execute') {
+      try {
+        return { type: 'ok', response: { type: 'execute', result: execTursoStmt(r.stmt) } }
+      } catch (e) {
+        return { type: 'error', error: { message: e.message } }
+      }
+    }
+    if (r.type === 'batch') {
+      const step_results = []
+      const step_errors = []
+      for (const step of r.batch.steps) {
+        if (!evalCond(step.condition, step_results, step_errors)) {
+          step_results.push(null)
+          step_errors.push(null)
+          continue
+        }
+        try {
+          step_results.push(execTursoStmt(step.stmt))
+          step_errors.push(null)
+        } catch (e) {
+          step_results.push(null)
+          step_errors.push({ message: e.message })
+        }
+      }
+      return { type: 'ok', response: { type: 'batch', result: { step_results, step_errors } } }
+    }
+    return { type: 'error', error: { message: 'Unsupported request type' } }
+  })
+  res.writeHead(200, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify({ baton: null, base_url: null, results }))
+})
+await new Promise((resolve) => tursoServer.listen(0, '127.0.0.1', resolve))
+try {
+  const tursoUrl = `http://127.0.0.1:${tursoServer.address().port}`
+  const tursoEnv = { TURSO_DATABASE_URL: tursoUrl, TURSO_AUTH_TOKEN: tursoToken }
+  await execFileAsync('node', ['scripts/migrate-turso.mjs'], {
+    env: { ...process.env, ...tursoEnv },
+  })
+  // Re-run to confirm idempotency
+  await execFileAsync('node', ['scripts/migrate-turso.mjs'], {
+    env: { ...process.env, ...tursoEnv },
+  })
+  const tursoCall = async (actor, path, body, status = 200, session) => {
+    const headers = {
+      'X-Campus': '1',
+      Origin: 'https://test.local',
+      'oai-authenticated-user-id': actor,
+      'oai-authenticated-user-email': actor + '@example.invalid',
+    }
+    if (session) headers['X-Campus-Session'] = session
+    const res = await app.fetch(
+      new Request('https://test.local/api/' + path, {
+        headers,
+        method: body ? 'POST' : 'GET',
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      tursoEnv,
+    )
+    const data = await res.json()
+    assert.equal(res.status, status, 'turso ' + path + ' ' + JSON.stringify(data))
+    return data
+  }
+  assert.deepEqual(await tursoCall('turso-u', 'auth/me'), { user: null })
+  const reg = await tursoCall('turso-u', 'auth/register', {
+    role: 'student',
+    full_name: 'Turso Student',
+    college: 'Test College',
+    department_name: 'CSE',
+    academic_year: 2,
+    email: 'turso@example.invalid',
+    password: secret,
+  })
+  assert.equal(reg.user.full_name, 'Turso Student')
+  assert.equal((await tursoCall('turso-u', 'auth/me', null, 200, reg.session)).user.id, reg.user.id)
+  // Duplicate email+role on another identity must fail inside batch and roll back cleanly
+  await tursoCall(
+    'turso-other',
+    'auth/register',
+    {
+      role: 'student',
+      full_name: 'Should Rollback',
+      college: 'Test College',
+      department_name: 'CSE',
+      academic_year: 1,
+      email: 'turso@example.invalid',
+      password: secret,
+    },
+    409,
+  )
+  assert.equal(tursoDb.prepare("SELECT count(*) AS n FROM accounts WHERE identity='turso-other'").get().n, 0)
+  await tursoCall('turso-u', 'campus/entries/Community', { title: 'Turso Post', body: 'Works' }, 200, reg.session)
+  const tursoPosts = (await tursoCall('turso-u', 'campus/entries/Community', null, 200, reg.session)).items
+  assert.equal(tursoPosts.length, 1)
+  assert.equal(tursoPosts[0].title, 'Turso Post')
+  assert.equal((await tursoCall('turso-u', 'departments', null, 200, reg.session)).departments.length, 11)
+} finally {
+  tursoServer.close()
+}
+// Verify /campus/ask Gemini integration (consent gating, header auth, and fallback)
+let geminiCalls = 0
+let geminiStatus = 200
+const geminiServer = http.createServer(async (req, res) => {
+  geminiCalls++
+  assert.equal(req.headers['x-goog-api-key'], 'test-google-key')
+  assert.match(req.url, /^\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent$/)
+  res.writeHead(geminiStatus, { 'Content-Type': 'application/json' })
+  res.end(
+    geminiStatus === 200
+      ? JSON.stringify({ candidates: [{ content: { parts: [{ text: 'AI answer from Gemini' }] } }] })
+      : JSON.stringify({ error: { message: 'boom' } }),
+  )
+})
+await new Promise((resolve) => geminiServer.listen(0, '127.0.0.1', resolve))
+try {
+  const geminiBase = `http://127.0.0.1:${geminiServer.address().port}`
+  const geminiEnv = { DB, GEMINI_API_KEY: 'test-google-key', GEMINI_API_BASE_URL: geminiBase }
+  const askWith = async (body) => {
+    const res = await app.fetch(
+      new Request('https://test.local/api/campus/ask', {
+        method: 'POST',
+        headers: {
+          'X-Campus': '1',
+          Origin: 'https://test.local',
+          'Content-Type': 'application/json',
+          'oai-authenticated-user-id': 'a',
+          'oai-authenticated-user-email': 'a@example.invalid',
+          'X-Campus-Session': sessions.get('a'),
+        },
+        body: JSON.stringify(body),
+      }),
+      geminiEnv,
+    )
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const noConsent = await askWith({ question: 'Popular', consent: false })
+  assert.equal(geminiCalls, 0)
+  assert.match(noConsent.answer, /^Local program search/)
+  const withConsent = await askWith({ question: 'Popular', consent: true })
+  assert.equal(geminiCalls, 1)
+  assert.equal(withConsent.answer, 'AI answer from Gemini')
+  assert.ok(withConsent.events.length >= 1)
+  geminiStatus = 500
+  const errFallback = await askWith({ question: 'Popular', consent: true })
+  assert.match(errFallback.answer, /AI provider unavailable/)
+} finally {
+  geminiServer.close()
+}
 console.log(
-  'Passed role checks, approvals, login, signout, catalog, enrollment, assets and routes',
+  'Passed role checks, approvals, login, signout, catalog, enrollment, assets, routes, Turso HTTP backend and Gemini assistant',
 )

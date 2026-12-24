@@ -211,6 +211,7 @@ function Editor({ program, departments, categories, user }) {
     const initial = { ...emptyForm, department_id: user.department_id || '' }
     if (program) {
       for (const key in initial) initial[key] = program[key] ?? ''
+      if (!initial.format) initial.format = 'On campus'
       for (const key of ['start_date', 'end_date', 'registration_deadline'])
         initial[key] = localInput(program[key])
     }
@@ -519,8 +520,10 @@ function Editor({ program, departments, categories, user }) {
                 <input
                   id="capacity"
                   type="number"
+                  inputMode="numeric"
                   min="1"
                   max="100000"
+                  step="1"
                   value={form.capacity}
                   onChange={(e) => update('capacity', e.target.value)}
                   required

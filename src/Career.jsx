@@ -142,14 +142,24 @@ export function MapView({ items }) {
   const [current, S] = useState('')
   const points = items
     .map((i) => {
-      const [lat, lng] = i.body.split(',').map(Number)
+      const parts = i.body.split(',').map((s) => s.trim())
+      const lat = parts.length === 2 && parts[0] !== '' ? Number(parts[0]) : NaN
+      const lng = parts.length === 2 && parts[1] !== '' ? Number(parts[1]) : NaN
       return { ...i, lat, lng }
     })
-    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+    .filter(
+      (p) =>
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lng) &&
+        p.lat >= -90 &&
+        p.lat <= 90 &&
+        p.lng >= -180 &&
+        p.lng <= 180,
+    )
   if (!points.length) return null
   const xs = points.map((p) => p.lng),
     ys = points.map((p) => p.lat)
-  const factor = Math.cos((ys[0] * Math.PI) / 180)
+  const factor = Math.max(Math.cos((ys[0] * Math.PI) / 180), 0.01)
   const range = (a) => Math.max(...a) - Math.min(...a)
   const scale = Math.max(range(xs) * factor, range(ys), 0.00001)
   const pos = (n, a, m) =>

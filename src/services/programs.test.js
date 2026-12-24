@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { available, seats, editable, returnPath, localInput, passwordProblem } from './programs'
+import { available, seats, editable, returnPath, localInput, passwordProblem, getStored, setStored } from './programs'
 const p = {
   status: 'Registration open',
   capacity: 1,
@@ -13,8 +13,10 @@ it('keeps the waitlist open for full programs until the deadline', () => {
   expect(available(p, Date.parse(p.registration_deadline))).toBe(false)
   expect(available({ ...p, registration_deadline: null }, Date.parse(p.start_date))).toBe(false)
 })
-it('preserves the instant through datetime-local', () => {
+it('preserves the instant through datetime-local and guards invalid dates', () => {
   expect(Date.parse(localInput(p.start_date))).toBe(Date.parse(p.start_date))
+  expect(localInput('not-a-date')).toBe('')
+  expect(localInput(null)).toBe('')
 })
 it('only accepts internal dashboard and program destinations', () => {
   for (const path of ['//other.test', '/\\other.test', '/login', null])
@@ -32,4 +34,20 @@ it('checks confirmation, composition and byte length', () => {
   expect(passwordProblem('Validpass1', 'Validpass1')).toBeUndefined()
   for (const pw of ['abc', 'abcdefgh', 'a1' + 'தமிழ்'.repeat(8)]) expect(passwordProblem(pw, pw)).toBeTruthy()
   expect(passwordProblem('Validpass1', 'Validpass2')).toBeTruthy()
+})
+it('handles unavailable localStorage without throwing', () => {
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new Error('blocked')
+    },
+  })
+  try {
+    expect(getStored('ccLang', 'en-IN')).toBe('en-IN')
+    expect(() => setStored('ccLang', 'ta-IN')).not.toThrow()
+  } finally {
+    if (desc) Object.defineProperty(globalThis, 'localStorage', desc)
+    else delete globalThis.localStorage
+  }
 })

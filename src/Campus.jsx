@@ -5,10 +5,11 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import QR from 'qrcode'
 import { useData } from './services/useData'
 import api, { messageOf } from './services/api'
+import { getStored } from './services/programs'
 import { useAuth } from './context/AuthContext'
 import { Data, GlassModal } from './components/Glass'
 const date = (x) =>
-  new Date(x).toLocaleString(localStorage.ccLang || 'en-IN', {
+  new Date(x).toLocaleString(getStored('ccLang', 'en-IN'), {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
@@ -107,7 +108,9 @@ function Calendar({ events, user }) {
           'UID:' + (e.key || e.id) + '@campus',
           'DTSTAMP:' + iso(Date.now()),
           'DTSTART:' + iso(e.start_date),
-          ...(e.end_date ? ['DTEND:' + iso(e.end_date)] : []),
+          ...(e.end_date && Number.isFinite(Date.parse(e.end_date))
+            ? ['DTEND:' + iso(e.end_date)]
+            : []),
           'SUMMARY:' +
             e.title.replace(/[\r\n]/g, ' ').replace(/([,;\\])/g, '\\$1'),
           'END:VEVENT',
@@ -128,9 +131,13 @@ function Calendar({ events, user }) {
             <option key={x}>{x}</option>
           ))}
         </select>
-        <select aria-label="Department" onChange={(e) => F(e.target.value)}>
+        <select
+          aria-label="Department"
+          value={filter}
+          onChange={(e) => F(e.target.value)}
+        >
           <option value="">All departments</option>
-          {[...new Set(events.map((e) => e.department.name))].map((x) => (
+          {[...new Set(events.map((e) => e.department?.name).filter(Boolean))].map((x) => (
             <option key={x}>{x}</option>
           ))}
         </select>
@@ -150,7 +157,7 @@ function Calendar({ events, user }) {
           ←
         </button>
         <strong>
-          {a.toLocaleDateString(localStorage.ccLang || 'en-IN', {
+          {a.toLocaleDateString(getStored('ccLang', 'en-IN'), {
             month: 'long',
             year: 'numeric',
             day: mode === 'Month' ? undefined : 'numeric',
@@ -198,7 +205,11 @@ function Records({ rows, user, wallet, act }) {
     <>
       {staff && (
         <div className="actions">
-          <select aria-label="Program" onChange={(e) => P(e.target.value)}>
+          <select
+            aria-label="Program"
+            value={program}
+            onChange={(e) => P(e.target.value)}
+          >
             <option value="">All programs</option>
             {[...new Map(rows.map((r) => [r.program.id, r.program.title]))].map(
               ([k, v]) => (
@@ -386,9 +397,11 @@ const groups = [
   'Department',
   'Messages',
 ]
+const allBoards = [...official, ...groups, ...personal]
 function Hub({ user }) {
   const [params, set] = useSearchParams()
-  const kind = params.get('board') || 'Community',
+  const rawKind = params.get('board') || 'Community'
+  const kind = allBoards.includes(rawKind) ? rawKind : 'Community',
     peer = params.get('peer') || ''
   const dm = kind === 'Messages'
   const path = '/entries/' + encodeURIComponent(kind)
@@ -408,10 +421,14 @@ function Hub({ user }) {
     const poll = async () => {
       let delay = 3000
       try {
-        const res = await api.get('/campus' + path, { params: { peer } })
+        const res = await api.get('/campus' + path, {
+          params: { peer },
+          signal: controller.signal,
+        })
         if (!done) D({ key, items: res.data.items })
       } catch (e) {
-        if (!done) D({ key, error: messageOf(e) })
+        if (!done && !controller.signal.aborted)
+          D({ key, error: messageOf(e) })
       } finally {
         if (!done && groups.includes(kind)) timer = setTimeout(poll, delay)
       }
@@ -432,7 +449,7 @@ function Hub({ user }) {
       else {
         await api.post('/campus' + path, {
           ...Object.fromEntries(new FormData(form)),
-          file: await encode(form.imageInput.files[0]),
+          file: await encode(form.elements.imageInput?.files?.[0]),
           peer,
         })
         form.reset()
@@ -485,7 +502,7 @@ function Hub({ user }) {
         {personal.includes(kind)
           ? 'Private notebook · only you'
           : dm
-            ? 'Private messages · Your contact ID is ' + user.id
+            ? 'Private messages · Your contact ID is ' + (user.contact_id || user.id)
             : kind === 'Department'
               ? 'Visible to your department'
               : 'Visible to signed-in campus members'}
@@ -499,9 +516,11 @@ function Hub({ user }) {
           }}
         >
           <input
+            key={peer}
             name="peer"
             aria-label="Contact ID"
-            placeholder="Contact ID"
+            inputMode="numeric"
+            placeholder="6-digit Contact ID"
             defaultValue={peer}
             required
           />
@@ -593,7 +612,7 @@ function Hub({ user }) {
                       <button
                         className="btn"
                         onClick={() =>
-                          set({ board: 'Messages', peer: i.authorId })
+                          set({ board: 'Messages', peer: i.author_contact_id || i.authorId })
                         }
                       >
                         Message author
@@ -621,10 +640,12 @@ function Assistant({ act }) {
         className="panel stack"
         onSubmit={(e) => {
           e.preventDefault()
-          const question = e.target.question.value
-          act('/ask', { question, consent: e.target.consent.checked }, (d) =>
-            H((old) => [{ question, ...d }, ...old]),
-          )
+          const form = e.currentTarget
+          const question = form.question.value
+          act('/ask', { question, consent: form.consent.checked }, (d) => {
+            H((old) => [{ question, ...d }, ...old])
+            form.reset()
+          })
         }}
       >
         <input
@@ -696,7 +717,7 @@ export default function Campus({ page }) {
       className={'studio stack ' + (page === 'verify' ? 'wrap page' : '')}
     >
       <small className="eyebrow">CampusConnect / 03</small>
-      <h1>{(localStorage.ccLang === 'ta-IN' ? tamil : labels)[page]}</h1>
+      <h1>{(getStored('ccLang', 'en-IN') === 'ta-IN' ? tamil : labels)[page]}</h1>
       {error && <p role="alert">{error}</p>}
       {busy && <p role="status">Working…</p>}
       <Data query={query}>

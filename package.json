@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node build.mjs",
+    "build:vercel": "vite build --outDir dist-public --emptyOutDir",
     "preview": "vite preview",
     "lint": "eslint src --ext .js,.jsx --max-warnings 0",
     "test": "vitest run",

@@ -516,6 +516,74 @@ try {
   })
   assert.equal(reg.user.full_name, 'Turso Student')
   assert.equal((await tursoCall('turso-u', 'auth/me', null, 200, reg.session)).user.id, reg.user.id)
+  // Verify Vercel serverless handler (api/index.js) in STANDALONE_AUTH=1 mode with concurrent users
+  const { default: vercelHandler } = await import('./api/index.js')
+  const prevUrl = process.env.TURSO_DATABASE_URL
+  const prevToken = process.env.TURSO_AUTH_TOKEN
+  process.env.TURSO_DATABASE_URL = tursoUrl
+  process.env.TURSO_AUTH_TOKEN = tursoToken
+  const vercelServer = http.createServer(vercelHandler)
+  await new Promise((resolve) => vercelServer.listen(0, '127.0.0.1', resolve))
+  try {
+    const vPort = vercelServer.address().port
+    const vOrigin = 'https://campus-preview.vercel.app'
+    const vCall = async (path, body, status = 200, session) => {
+      const headers = {
+        'X-Campus': '1',
+        Origin: vOrigin,
+        'X-Forwarded-Proto': 'https',
+        'X-Forwarded-Host': 'campus-preview.vercel.app',
+      }
+      if (body) headers['Content-Type'] = 'application/json'
+      if (session) headers['X-Campus-Session'] = session
+      const res = await fetch(`http://127.0.0.1:${vPort}/api/${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const data = await res.json()
+      assert.equal(res.status, status, 'vercel ' + path + ' ' + JSON.stringify(data))
+      return data
+    }
+    assert.deepEqual(await vCall('auth/me'), { user: null })
+    const v1 = await vCall('auth/register', {
+      role: 'student',
+      full_name: 'Vercel User One',
+      college: 'Test College',
+      department_name: 'AI',
+      academic_year: 1,
+      email: 'vercel1@example.invalid',
+      password: secret,
+    })
+    const v2 = await vCall('auth/register', {
+      role: 'student',
+      full_name: 'Vercel User Two',
+      college: 'Test College',
+      department_name: 'CSE',
+      academic_year: 4,
+      email: 'vercel2@example.invalid',
+      password: secret,
+    })
+    // Concurrent sessions must stay isolated
+    assert.equal((await vCall('auth/me', null, 200, v1.session)).user.id, v1.user.id)
+    assert.equal((await vCall('auth/me', null, 200, v2.session)).user.id, v2.user.id)
+    // Pre-existing account registered in hosted mode logs in seamlessly via email+role+password
+    const vTurso = await vCall('auth/login', {
+      role: 'student',
+      email: 'turso@example.invalid',
+      password: secret,
+    })
+    assert.equal(vTurso.user.id, reg.user.id)
+    await vCall('auth/logout', {}, 200, v1.session)
+    assert.deepEqual(await vCall('auth/me', null, 200, v1.session), { user: null })
+    assert.equal((await vCall('auth/me', null, 200, v2.session)).user.id, v2.user.id)
+  } finally {
+    vercelServer.close()
+    if (prevUrl === undefined) delete process.env.TURSO_DATABASE_URL
+    else process.env.TURSO_DATABASE_URL = prevUrl
+    if (prevToken === undefined) delete process.env.TURSO_AUTH_TOKEN
+    else process.env.TURSO_AUTH_TOKEN = prevToken
+  }
   // Duplicate email+role on another identity must fail inside batch and roll back cleanly
   await tursoCall(
     'turso-other',

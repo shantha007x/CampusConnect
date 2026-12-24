@@ -43,6 +43,19 @@ The `/api/campus/ask` endpoint supports Google Gemini when users check the conse
 
 If neither key is set or consent is unchecked, `/api/campus/ask` falls back to local program search.
 
+## Vercel deployment
+
+This repository includes [vercel.json](vercel.json) and a Node serverless adapter at [api/index.js](api/index.js) that runs the API in standalone auth mode (`STANDALONE_AUTH=1`) without requiring ChatGPT proxy headers.
+
+1. Import the GitHub repository into Vercel (Build Command: `npm run build:vercel`, Output Directory: `dist-public`).
+2. Add Environment Variables in Vercel → Project Settings:
+   - `TURSO_DATABASE_URL`
+   - `TURSO_AUTH_TOKEN`
+   - `GEMINI_API_KEY` (optional, for `/api/campus/ask`)
+   - `GEMINI_MODEL` (optional, defaults to `gemini-3.5-flash-lite`)
+   - `OWNER_EMAIL` (optional, restricts approving additional admin accounts to this email)
+3. Deploy — `/api/*` routes automatically to `api/index.js` and SPA routes fall back to `index.html`.
+
 ## Hosting
 
 The hosted app uses ChatGPT Sites authentication headers, the DB binding (or Turso env vars) and Drizzle migrations. The site manifest identifies the original project. Use your own hosting configuration and owner identity for a separate deployment. Only trusted hosting infrastructure should supply identity headers.

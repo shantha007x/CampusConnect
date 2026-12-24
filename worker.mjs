@@ -271,12 +271,15 @@ async function handle(req, env) {
   const url = new URL(req.url),
     path = url.pathname.slice(4),
     method = req.method
+  const standalone = env?.STANDALONE_AUTH === '1'
+  const ownerEmail = String(env?.OWNER_EMAIL || '').trim().toLowerCase()
   const identity = req.headers.get('oai-authenticated-user-id'),
     email = req.headers
       .get('oai-authenticated-user-email')
       ?.trim()
       .toLowerCase()
-  assert(identity && email, 'Sign in with ChatGPT to continue.', 401)
+  if (!standalone)
+    assert(identity && email, 'Sign in with ChatGPT to continue.', 401)
   const write = method !== 'GET'
   if (write)
     assert(
@@ -306,14 +309,24 @@ async function handle(req, env) {
   const first = (...args) => stmt(...args).first(),
     all = async (...args) => (await stmt(...args).all()).results,
     run = (...args) => stmt(...args).run()
-  const sessionHash = await digest(req.headers.get('X-Campus-Session') || '')
-  const current = () =>
-    first(
+  const sessionToken = req.headers.get('X-Campus-Session') || ''
+  const sessionHash = await digest(sessionToken)
+  const current = () => {
+    if (standalone) {
+      if (!sessionToken) return null
+      return first(
+        'SELECT a.*, c.login_email FROM accounts a JOIN credentials c ON c.member=a.id JOIN selections s ON a.id=s.member WHERE a.is_active=1 AND s.expires>? AND s.session_hash=?',
+        Date.now(),
+        sessionHash,
+      )
+    }
+    return first(
       'SELECT a.*, c.login_email FROM accounts a JOIN credentials c ON c.member=a.id JOIN selections s ON a.id=s.member AND a.identity=s.identity WHERE a.identity=? AND a.is_active=1 AND s.expires>? AND s.session_hash=?',
       identity,
       Date.now(),
       sessionHash,
     )
+  }
   const catalog = (kind) =>
     all('SELECT id,name,code FROM catalog WHERE kind=? ORDER BY name', kind)
   const departmentsForCampus = async () => departmentList(await catalog('departments'))
@@ -356,11 +369,16 @@ async function handle(req, env) {
   if (method === 'GET' && path === '/auth/me')
     return { user: await userProfile(await current()) }
   if (method === 'POST' && path === '/auth/logout') {
-    await run(
-      'DELETE FROM selections WHERE identity=? AND session_hash=?',
-      identity,
-      sessionHash,
-    )
+    if (standalone) {
+      if (sessionToken)
+        await run('DELETE FROM selections WHERE session_hash=?', sessionHash)
+    } else {
+      await run(
+        'DELETE FROM selections WHERE identity=? AND session_hash=?',
+        identity,
+        sessionHash,
+      )
+    }
     return { ok: true }
   }
   if (method === 'POST' && ['/auth/login', '/auth/register'].includes(path)) {
@@ -380,15 +398,23 @@ async function handle(req, env) {
       422,
     )
     const getMember = () =>
-      first(
-        `SELECT a.* FROM accounts a LEFT JOIN credentials c ON c.member=a.id
-         WHERE a.identity=? AND a.role=? AND
-           (a.role = 'admin' OR c.login_email=? OR c.member IS NULL)
-         ORDER BY c.member IS NULL LIMIT 1`,
-        identity,
-        role,
-        loginEmail,
-      )
+      standalone
+        ? first(
+            `SELECT a.* FROM accounts a JOIN credentials c ON c.member=a.id
+             WHERE c.login_email=? AND a.role=?
+             LIMIT 1`,
+            loginEmail,
+            role,
+          )
+        : first(
+            `SELECT a.* FROM accounts a LEFT JOIN credentials c ON c.member=a.id
+             WHERE a.identity=? AND a.role=? AND
+               (a.role = 'admin' OR c.login_email=? OR c.member IS NULL)
+             ORDER BY c.member IS NULL LIMIT 1`,
+            identity,
+            role,
+            loginEmail,
+          )
     let member = await getMember()
     const credential =
       member &&
@@ -476,7 +502,12 @@ async function handle(req, env) {
       } else {
         const preApproved =
           role === 'student' ||
-          (role === 'admin' && (await digest(email)) === ownerHash)
+          (role === 'admin' &&
+            (standalone
+              ? !!ownerEmail && loginEmail === ownerEmail
+              : (await digest(email)) === ownerHash))
+        const accountIdentity = standalone ? id : identity
+        const accountEmail = standalone ? loginEmail : email
         changes.push(
           stmt(
             `INSERT INTO accounts(id,identity,email,role,full_name,academic_year,is_active,created_at,college,department_name)
@@ -488,8 +519,8 @@ async function handle(req, env) {
                END,
                ?,?,?`,
             id,
-            identity,
-            email,
+            accountIdentity,
+            accountEmail,
             role,
             name,
             year,
@@ -512,9 +543,10 @@ async function handle(req, env) {
       if (!member.is_active) return { pending: true }
     }
     const session = uuid() + uuid()
+    const sessionIdentity = standalone ? 'member:' + member.id : identity
     await run(
       'INSERT INTO selections(identity,member,expires,session_hash) VALUES(?,?,?,?) ON CONFLICT(identity) DO UPDATE SET member=excluded.member,expires=excluded.expires,session_hash=excluded.session_hash',
-      identity,
+      sessionIdentity,
       member.id,
       Date.now() + 8 * 3600000,
       await digest(session),
@@ -578,12 +610,14 @@ async function handle(req, env) {
       a = await first('SELECT * FROM accounts WHERE id=?', id)
     assert(
       a && a.id !== me.id && typeof b.approve === 'boolean' &&
-        (a.identity !== identity || ['faculty','organiser'].includes(a.role)),
+        (standalone || a.identity !== identity || ['faculty','organiser'].includes(a.role)),
       'Another administrator must review this request.',
     )
     if (a.role === 'admin')
       assert(
-        (await digest(email)) === ownerHash,
+        standalone
+          ? !ownerEmail || me.login_email === ownerEmail
+          : (await digest(email)) === ownerHash,
         'Only the site owner may approve administrators.',
       )
     let department = a.department_id
